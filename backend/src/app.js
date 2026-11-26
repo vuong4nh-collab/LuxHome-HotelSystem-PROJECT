@@ -206,8 +206,19 @@ const startServer = async () => {
 
   console.log('✅ Database connection established');
 
-  // Sync models (do NOT use force:true in production!)
-  // await sequelize.sync({ alter: true });
+  // Auto-ensure critical tables exist (safe: CREATE TABLE IF NOT EXISTS, no alter/drop)
+  try {
+    const { CheckoutIdempotency, AuthRefreshSession, BookingQRToken, StayRegistration, AuditLog } = require('./models');
+    await Promise.all([
+      CheckoutIdempotency.sync(),
+      AuthRefreshSession.sync(),
+      BookingQRToken.sync(),
+      StayRegistration.sync(),
+      AuditLog.sync(),
+    ]);
+  } catch (syncErr) {
+    console.warn('⚠️ Warning during model table sync:', syncErr.message);
+  }
 
   const selectedPort = await getAvailablePort(PORT, 10);
 

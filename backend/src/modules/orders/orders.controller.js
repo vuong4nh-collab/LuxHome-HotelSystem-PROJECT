@@ -52,14 +52,31 @@ const checkout = async (req, res, next) => {
     const requestHash = crypto.createHash('sha256')
       .update(JSON.stringify({ userId: req.user?.id || null, body: req.body }))
       .digest('hex');
-    const [record, created] = await CheckoutIdempotency.findOrCreate({
-      where: { idempotency_key: idempotencyKey },
-      defaults: {
-        request_hash: requestHash,
-        expires_at: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
-      },
-      transaction,
-    });
+    let record, created;
+    try {
+      [record, created] = await CheckoutIdempotency.findOrCreate({
+        where: { idempotency_key: idempotencyKey },
+        defaults: {
+          request_hash: requestHash,
+          expires_at: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+        },
+        transaction,
+      });
+    } catch (idempErr) {
+      if (/doesn't exist|Unknown table/i.test(idempErr?.parent?.message || idempErr?.message || '')) {
+        await CheckoutIdempotency.sync();
+        [record, created] = await CheckoutIdempotency.findOrCreate({
+          where: { idempotency_key: idempotencyKey },
+          defaults: {
+            request_hash: requestHash,
+            expires_at: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
+          },
+          transaction,
+        });
+      } else {
+        throw idempErr;
+      }
+    }
 
     if (!created) {
       await transaction.rollback();
@@ -531,9 +548,8 @@ const checkout = async (req, res, next) => {
         },
         { model: Payment, as: 'payments' },
       ],
+      transaction,
     });
-
-    req.io?.emit('order:new', { orderCode, totalAmount: finalAmount });
 
     const responsePayload = {
       success: true,
@@ -546,6 +562,7 @@ const checkout = async (req, res, next) => {
     }
 
     await transaction.commit();
+    req.io?.emit('order:new', { orderCode, totalAmount: finalAmount });
     res.status(201).json(responsePayload);
   } catch (err) {
     if (transaction && !transaction.finished) await transaction.rollback();

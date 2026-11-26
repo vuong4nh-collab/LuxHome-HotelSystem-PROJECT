@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Home, ClipboardList, KeyRound, UserRound, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw } from 'lucide-react';
+import { Home, ClipboardList, KeyRound, UserRound, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw, Hotel, Map, CarFront, Sparkles } from 'lucide-react';
 import api from './api';
 import ConciergeChat from './components/ConciergeChat.jsx';
 import BookingFlow from './components/BookingFlow.jsx';
@@ -61,6 +61,21 @@ const normalizePlace = (value) => String(value || '')
   .replace(/Đ/g, 'D')
   .trim()
   .toLocaleLowerCase('vi');
+
+function AuthRequiredScreen({ title, description, onLoginRequest }) {
+  return (
+    <main className="auth-required-screen">
+      <span className="auth-required-icon" aria-hidden="true">
+        <KeyRound size={28} strokeWidth={1.75} />
+      </span>
+      <h2>{title}</h2>
+      <p>{description}</p>
+      <button type="button" className="auth-submit" onClick={onLoginRequest}>
+        Đăng nhập để tiếp tục
+      </button>
+    </main>
+  );
+}
 
 const mapAvailableRoom = (room) => {
   const roomType = room.roomType || {};
@@ -546,10 +561,10 @@ export default function App() {
   };
 
   const categoryGridItems = [
-    { id: 'hotel', label: 'Khách sạn', icon: '🏨', tone: 'violet' },
-    { id: 'tour', label: 'Tour du lịch', icon: '🗺️', tone: 'blue' },
-    { id: 'car', label: 'Thuê xe', icon: '🚗', tone: 'green' },
-    { id: 'services', label: 'Dịch vụ khác', icon: '🎁', tone: 'orange' },
+    { id: 'hotel', label: 'Khách sạn', icon: Hotel },
+    { id: 'tour', label: 'Tour du lịch', icon: Map },
+    { id: 'car', label: 'Thuê xe', icon: CarFront },
+    { id: 'services', label: 'Dịch vụ khác', icon: Sparkles },
   ];
 
   const scrollToRooms = () => {
@@ -732,6 +747,12 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const requestLogin = () => {
+    setAuthMode('login');
+    setAuthModalOpen(true);
+    setAuthError('');
+  };
+
   return (
     <div className={`pwa-container ${isHotelFlow ? 'hotel-flow-active' : ''}`}>
       {isOffline && (
@@ -798,15 +819,17 @@ export default function App() {
         <main className="explore-main">
           <div className="quick-category-wrap">
             <div className="quick-categories">
-              {categoryGridItems.map((item) => (
+              {categoryGridItems.map(({ id, label, icon: Icon }) => (
                 <button
-                  key={item.id}
+                  key={id}
                   type="button"
                   className="quick-category"
-                  onClick={() => handleCategoryClick(item.id)}
+                  onClick={() => handleCategoryClick(id)}
                 >
-                  <span className={`quick-category-icon tone-${item.tone}`} aria-hidden="true">{item.icon}</span>
-                  <span className="quick-category-label">{item.label}</span>
+                  <span className="quick-category-icon" aria-hidden="true">
+                    <Icon size={23} strokeWidth={1.75} />
+                  </span>
+                  <span className="quick-category-label">{label}</span>
                 </button>
               ))}
             </div>
@@ -1196,71 +1219,87 @@ export default function App() {
 
       {/* TAB 2: ĐƠN HÀNG (ORDERS) */}
       {activeTab === 'orders' && (
-        <OrdersTab
-          user={user}
-          localBookings={myBookings}
-          onGoToCheckIn={(booking) => {
-            setCheckInTargetId(booking.id);
-            setCheckInSubTab('online');
-            setActiveTab('checkin');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onGoToQR={(booking) => {
-            setCheckInTargetId(booking.id);
-            setCheckInSubTab('qr');
-            setActiveTab('checkin');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onGoToCheckout={(booking) => {
-            setCheckInTargetId(booking.id);
-            setCheckInSubTab('checkout');
-            setActiveTab('checkin');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onBookAgain={() => {
-            setActiveTab('explore');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onRequireAuth={() => {
-            setAuthMode('login');
-            setAuthModalOpen(true);
-            setAuthError('');
-          }}
-        />
+        user ? (
+          <OrdersTab
+            user={user}
+            localBookings={myBookings}
+            onGoToCheckIn={(booking) => {
+              setCheckInTargetId(booking.id);
+              setCheckInSubTab('online');
+              setActiveTab('checkin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onGoToQR={(booking) => {
+              setCheckInTargetId(booking.id);
+              setCheckInSubTab('qr');
+              setActiveTab('checkin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onGoToCheckout={(booking) => {
+              setCheckInTargetId(booking.id);
+              setCheckInSubTab('checkout');
+              setActiveTab('checkin');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onBookAgain={() => {
+              setActiveTab('explore');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onRequireAuth={requestLogin}
+          />
+        ) : (
+          <AuthRequiredScreen
+            title="Đăng nhập để xem đơn hàng"
+            description="Đăng nhập để theo dõi đặt phòng, tour và các dịch vụ của bạn."
+            onLoginRequest={requestLogin}
+          />
+        )
       )}
 
       {/* TAB 3: CHECK-IN */}
       {activeTab === 'checkin' && (
-        <CheckInTab
-          user={user}
-          localBookings={myBookings}
-          initialSubTab={checkInSubTab}
-          targetBookingId={checkInTargetId}
-          onBookingUpdated={(updated) => {
-            setMyBookings(prev => prev.map(b => b.id === updated.id ? { ...b, ...updated } : b));
-          }}
-          onExploreMore={() => {
-            setActiveTab('explore');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+        user ? (
+          <CheckInTab
+            user={user}
+            localBookings={myBookings}
+            initialSubTab={checkInSubTab}
+            targetBookingId={checkInTargetId}
+            onBookingUpdated={(updated) => {
+              setMyBookings(prev => prev.map(b => b.id === updated.id ? { ...b, ...updated } : b));
+            }}
+            onExploreMore={() => {
+              setActiveTab('explore');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        ) : (
+          <AuthRequiredScreen
+            title="Đăng nhập để làm thủ tục nhận phòng"
+            description="Đăng nhập để xem đặt phòng và sử dụng các tiện ích check-in, check-out."
+            onLoginRequest={requestLogin}
+          />
+        )
       )}
 
       {/* TAB 4: TÀI KHOẢN (ACCOUNT) */}
       {activeTab === 'account' && (
-        <AccountTab
-          user={user}
-          onLogout={handleLogout}
-          onLoginRequest={() => {
-            setAuthMode('login');
-            setAuthModalOpen(true);
-            setAuthError('');
-          }}
-          onGoToBooking={() => {
-            setActiveTab('explore');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
+        user ? (
+          <AccountTab
+            user={user}
+            onLogout={handleLogout}
+            onLoginRequest={requestLogin}
+            onGoToBooking={() => {
+              setActiveTab('explore');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        ) : (
+          <AuthRequiredScreen
+            title="Đăng nhập để xem tài khoản"
+            description="Đăng nhập để quản lý thông tin cá nhân và các tùy chọn tài khoản."
+            onLoginRequest={requestLogin}
+          />
+        )
       )}
 
 

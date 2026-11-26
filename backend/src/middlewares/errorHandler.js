@@ -34,6 +34,14 @@ const errorHandler = (err, req, res, next) => {
     });
   }
 
+  // Sequelize database error (never leak raw SQL/table names to client)
+  if (err.name === 'SequelizeDatabaseError' || /doesn't exist|Unknown table|SQL/i.test(err.message || '')) {
+    return res.status(500).json({
+      success: false,
+      message: 'Hệ thống đang gặp sự cố khi xử lý dữ liệu. Vui lòng thử lại sau hoặc liên hệ hỗ trợ.',
+    });
+  }
+
   // Generic server error
   return res.status(500).json({
     success: false,

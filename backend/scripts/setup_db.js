@@ -44,6 +44,11 @@ async function main() {
     path.resolve(__dirname, '../../database/migrations/004_city_location_hotel_search.sql'),
     path.resolve(__dirname, '../../database/migrations/005_tour_car_unified_order.sql'),
     path.resolve(__dirname, '../../database/migrations/006_demo_tour_car_orders.sql'),
+    path.resolve(__dirname, '../../database/migrations/007_checkout_idempotency.sql'),
+    path.resolve(__dirname, '../../database/migrations/008_optional_branch_attribution.sql'),
+    path.resolve(__dirname, '../../database/migrations/009_auth_refresh_sessions.sql'),
+    path.resolve(__dirname, '../../database/migrations/010_booking_checkin_mvp.sql'),
+    path.resolve(__dirname, '../../database/migrations/011_payment_qr_order_support.sql'),
   ];
 
   for (const filePath of files) {
