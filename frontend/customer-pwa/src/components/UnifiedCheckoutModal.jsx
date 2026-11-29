@@ -1,16 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  X, Check, AlertCircle, CreditCard, QrCode, ShieldCheck,
-  BedDouble, Compass, Car, ArrowRight, CheckCircle2, Copy
+  X, AlertCircle, CreditCard, QrCode, ExternalLink, Clock,
+  BedDouble, Compass, Car, ArrowRight, CheckCircle2, Copy, RefreshCw
 } from 'lucide-react';
 import api from '../api';
 import AccessibleDialog from './AccessibleDialog.jsx';
-import { PAYMENT_QR_IMAGE_URL } from '../paymentQr';
 
 const PAYMENT_METHODS = [
-  { id: 'BankTransfer', name: 'Chuyển Khoản Ngân Hàng (VietQR)', icon: QrCode, desc: 'Quét mã QR thanh toán nhanh 24/7' },
-  { id: 'Momo', name: 'Ví Điện Tử MoMo', icon: CreditCard, desc: 'Thanh toán tức thì qua ứng dụng MoMo' },
-  { id: 'VNPay', name: 'Cổng VNPay (Thẻ ATM / Visa / Mastercard)', icon: CreditCard, desc: 'Hỗ trợ tất cả ngân hàng nội địa & quốc tế' },
+  { id: 'BankTransfer', name: 'Chuyển Khoản Ngân Hàng (VietQR)', icon: QrCode, desc: 'Quét mã QR động với đúng số tiền & nội dung' },
+  { id: 'Momo', name: 'Ví Điện Tử MoMo', icon: CreditCard, desc: 'Chuyển hướng sang cổng thanh toán MoMo Sandbox' },
+  { id: 'ZaloPay', name: 'Ví Điện Tử ZaloPay', icon: CreditCard, desc: 'Chuyển hướng sang cổng thanh toán ZaloPay Sandbox' },
   { id: 'Cash', name: 'Thanh Toán Tại Khách Sạn / Khi Nhận Dịch Vụ', icon: CheckCircle2, desc: 'Thanh toán trực tiếp bằng tiền mặt hoặc thẻ' },
 ];
 
@@ -30,6 +29,9 @@ export default function UnifiedCheckoutModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdOrder, setCreatedOrder] = useState(null);
+  const [paymentSession, setPaymentSession] = useState(null);
+  const [paymentError, setPaymentError] = useState('');
+  const [paymentStatus, setPaymentStatus] = useState('pending'); // pending | success | failed | expired
   const [copied, setCopied] = useState(false);
   const idempotencyRequest = useRef({ fingerprint: null, key: null });
 
@@ -42,6 +44,68 @@ export default function UnifiedCheckoutModal({
   }, [user]);
 
   const totalAmount = items.reduce((sum, it) => sum + Number(it.totalPrice || 0), 0);
+
+  const initiateGatewayPayment = async (order, method) => {
+    setPaymentError('');
+    const methodMap = {
+      BankTransfer: 'vietqr',
+      Momo: 'momo',
+      ZaloPay: 'zalopay',
+    };
+    const apiMethod = methodMap[method];
+    if (!apiMethod) return;
+
+    try {
+      const payRes = await api.post('/payments/create', {
+        orderId: order.order_code,
+        method: apiMethod,
+      });
+      const session = payRes.data?.data;
+      setPaymentSession(session);
+      setPaymentStatus('pending');
+
+      if ((apiMethod === 'momo' || apiMethod === 'zalopay') && session?.payUrl) {
+        window.location.href = session.payUrl;
+      }
+    } catch (payErr) {
+      setPaymentError(
+        payErr.response?.data?.message ||
+        'Không thể khởi tạo cổng thanh toán. Bạn có thể chuyển sang VietQR hoặc thử lại trong mục Đơn hàng.'
+      );
+    }
+  };
+
+  // Poll trạng thái thanh toán VietQR (chờ khách sạn xác nhận)
+  useEffect(() => {
+    if (!paymentSession?.paymentId || paymentSession?.provider !== 'vietqr' || paymentStatus === 'success') {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let timer = null;
+
+    const poll = async () => {
+      try {
+        const { data } = await api.get(`/payments/${encodeURIComponent(paymentSession.paymentId)}/status`);
+        const st = String(data?.data?.status || '').toLowerCase();
+        if (!cancelled && st) {
+          setPaymentStatus(st);
+          if (st === 'success' || st === 'failed' || st === 'expired') return;
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+      if (!cancelled) {
+        timer = setTimeout(poll, 3000);
+      }
+    };
+
+    poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [paymentSession, paymentStatus]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -110,6 +174,10 @@ export default function UnifiedCheckoutModal({
       setCreatedOrder(order);
       idempotencyRequest.current = { fingerprint: null, key: null };
       if (onSuccess) onSuccess(order);
+
+      if (selectedPayment !== 'Cash' && order?.order_code) {
+        await initiateGatewayPayment(order, selectedPayment);
+      }
     } catch (err) {
       console.error('Checkout error:', err);
       setError(err.response?.data?.message || err.message || 'Đặt đơn hàng không thành công. Vui lòng thử lại.');
@@ -139,13 +207,22 @@ export default function UnifiedCheckoutModal({
         </button>
 
         {createdOrder ? (
-          /* Confirmation & QR Payment View */
           <div className="checkout-success-view">
             <div className="success-icon-wrap">
-              <CheckCircle2 size={56} color="#16A34A" />
+              {paymentStatus === 'success' || selectedPayment === 'Cash' ? (
+                <CheckCircle2 size={56} color="#16A34A" />
+              ) : (
+                <Clock size={52} color="#D97706" />
+              )}
             </div>
 
-            <h3 id="checkout-success-title">Đặt Đơn Hàng Thành Công!</h3>
+            <h3 id="checkout-success-title">
+              {paymentStatus === 'success'
+                ? 'Thanh Toán Thành Công!'
+                : selectedPayment === 'Cash'
+                  ? 'Đặt Đơn Hàng Thành Công!'
+                  : 'Đơn Hàng Đang Chờ Thanh Toán'}
+            </h3>
             <p className="success-desc">
               Mã đơn hàng: <strong className="order-code-pill">{createdOrder.order_code}</strong>
             </p>
@@ -167,46 +244,83 @@ export default function UnifiedCheckoutModal({
               </div>
               <div className="summary-row">
                 <span>Phương thức:</span>
-                <span>{selectedPayment === 'BankTransfer' ? 'Chuyển khoản QR' : selectedPayment}</span>
+                <span>{selectedPayment === 'BankTransfer' ? 'Chuyển khoản VietQR' : selectedPayment}</span>
               </div>
             </div>
 
-            {/* QR Payment Box if BankTransfer */}
-            {selectedPayment === 'BankTransfer' && (
+            {paymentError && (
+              <div className="checkout-alert-error" role="alert" style={{ marginTop: 12 }}>
+                <AlertCircle size={18} />
+                <div>
+                  <div>{paymentError}</div>
+                  <button
+                    type="button"
+                    className="btn-finish-checkout"
+                    style={{ marginTop: 8, padding: '8px 12px', fontSize: 13 }}
+                    onClick={() => {
+                      setSelectedPayment('BankTransfer');
+                      initiateGatewayPayment(createdOrder, 'BankTransfer');
+                    }}
+                  >
+                    <QrCode size={15} /> Chuyển sang quét VietQR
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(selectedPayment === 'Momo' || selectedPayment === 'ZaloPay') && paymentSession?.payUrl && (
+              <div className="qr-payment-card" style={{ marginTop: 14 }}>
+                <p style={{ marginBottom: 10 }}>Đang chuyển hướng tới cổng {selectedPayment}...</p>
+                <a
+                  href={paymentSession.payUrl}
+                  className="btn-finish-checkout"
+                  style={{ display: 'inline-flex', textDecoration: 'none' }}
+                >
+                  Mở cổng thanh toán {selectedPayment} <ExternalLink size={16} />
+                </a>
+              </div>
+            )}
+
+            {selectedPayment === 'BankTransfer' && paymentSession?.qrImageUrl && (
               <div className="qr-payment-card">
                 <div className="qr-badge">
-                  <QrCode size={16} /> Quét Mã VietQR Chuyển Khoản Nhanh
+                  <QrCode size={16} /> Quét Mã VietQR Động (Tự động điền số tiền)
                 </div>
                 <div className="qr-code-img-wrap">
                   <img
-                    src={PAYMENT_QR_IMAGE_URL}
-                    alt="QR thanh toán"
+                    src={paymentSession.qrImageUrl}
+                    alt="QR thanh toán VietQR"
                     className="vietqr-img"
                   />
                 </div>
                 <div className="qr-bank-details">
                   <div className="bank-info-line">
-                    <span>Ngân hàng:</span> <strong>Viettel Money / MB Bank</strong>
+                    <span>Ngân hàng:</span> <strong>{paymentSession.bankName || 'MB Bank'}</strong>
                   </div>
                   <div className="bank-info-line">
-                    <span>Số tài khoản:</span> <strong>9704 2292 0063 8433 044</strong>
+                    <span>Số tài khoản:</span> <strong>{paymentSession.bankAccount}</strong>
                   </div>
                   <div className="bank-info-line">
-                    <span>Chủ tài khoản:</span> <strong>NGUYEN MINH VUONG</strong>
+                    <span>Chủ tài khoản:</span> <strong>{paymentSession.bankAccountName}</strong>
                   </div>
                   <div className="bank-info-line">
                     <span>Nội dung chuyển khoản:</span>
                     <button
                       type="button"
                       className="copyable-code"
-                      onClick={() => handleCopy(createdOrder.order_code)}
-                      aria-label={`Sao chép mã đơn hàng ${createdOrder.order_code}`}
+                      onClick={() => handleCopy(paymentSession.transferContent)}
+                      aria-label={`Sao chép nội dung chuyển khoản ${paymentSession.transferContent}`}
                     >
-                      {createdOrder.order_code} <Copy size={13} />
+                      {paymentSession.transferContent} <Copy size={13} />
                     </button>
                   </div>
                 </div>
                 {copied && <span className="copy-notice">Đã sao chép nội dung chuyển khoản!</span>}
+                <p style={{ fontSize: 12, color: paymentStatus === 'success' ? '#16A34A' : '#B45309', marginTop: 10 }}>
+                  {paymentStatus === 'success'
+                    ? '✓ Khách sạn đã xác nhận nhận được tiền!'
+                    : '⏳ Trạng thái: Chờ khách sạn xác nhận chuyển khoản (tự động cập nhật)...'}
+                </p>
               </div>
             )}
 
@@ -219,7 +333,6 @@ export default function UnifiedCheckoutModal({
             </button>
           </div>
         ) : (
-          /* Checkout Form View */
           <form onSubmit={handleSubmit} className="checkout-form-view">
             <div className="checkout-modal-header">
               <h2 id="checkout-dialog-title">Xác Nhận & Đặt Toàn Bộ Chuyến Đi</h2>
@@ -233,7 +346,6 @@ export default function UnifiedCheckoutModal({
             )}
 
             <div className="checkout-modal-scroll">
-              {/* Order Services Breakdown */}
               <div className="checkout-block">
                 <h3>Các Dịch Vụ Trong Chuyến Đi ({items.length})</h3>
                 <div className="mini-items-list">
@@ -260,7 +372,6 @@ export default function UnifiedCheckoutModal({
                 </div>
               </div>
 
-              {/* Customer Contact Information */}
               <div className="checkout-block">
                 <h3>Thông Tin Khách Hàng Đại Diện</h3>
                 <div className="form-grid-2col">
@@ -295,7 +406,7 @@ export default function UnifiedCheckoutModal({
 
                 <div className="form-grid-2col" style={{ marginTop: '12px' }}>
                   <div className="form-field">
-                    <label htmlFor="checkout-email">Email nhận xác nhận *</label>
+                    <label htmlFor="checkout-email">Email liên hệ *</label>
                     <input
                       id="checkout-email"
                       type="email"
@@ -306,6 +417,7 @@ export default function UnifiedCheckoutModal({
                       required
                       aria-required="true"
                     />
+                    <small>Email dùng để liên hệ và tra cứu đơn hàng.</small>
                   </div>
 
                   <div className="form-field">
@@ -334,7 +446,6 @@ export default function UnifiedCheckoutModal({
                 </div>
               </div>
 
-              {/* Payment Methods */}
               <div className="checkout-block">
                 <h3>Phương Thức Thanh Toán</h3>
                 <div className="payment-options-grid">
@@ -365,7 +476,6 @@ export default function UnifiedCheckoutModal({
               </div>
             </div>
 
-            {/* Modal Sticky Footer */}
             <div className="checkout-modal-footer">
               <div className="checkout-total-box">
                 <span className="label">Tổng Toàn Bộ Đơn Hàng ({items.length} dịch vụ)</span>

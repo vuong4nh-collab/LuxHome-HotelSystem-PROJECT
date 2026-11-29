@@ -52,6 +52,7 @@ export default function HotelInvoices() {
   const [pendingQrLoading, setPendingQrLoading] = useState(false);
   const [pendingQrError, setPendingQrError] = useState('');
   const [confirmingPaymentId, setConfirmingPaymentId] = useState('');
+  const [bankRefs, setBankRefs] = useState({});
 
   const loadInvoices = useCallback(async () => {
     setLoading(true);
@@ -93,7 +94,8 @@ export default function HotelInvoices() {
     setConfirmingPaymentId(payment.paymentId);
     setPendingQrError('');
     try {
-      await confirmQrPayment(payment.paymentId);
+      const bankReference = (bankRefs[payment.paymentId] || '').trim();
+      await confirmQrPayment(payment.paymentId, bankReference ? { bankReference } : {});
       setPendingQrPayments((current) => current.filter((item) => item.paymentId !== payment.paymentId));
       await loadInvoices();
     } catch (err) {
@@ -194,24 +196,37 @@ export default function HotelInvoices() {
             <thead>
               <tr>
                 <th>Mã booking/đơn</th>
+                <th>Nội dung CK</th>
                 <th>Số tiền</th>
-                <th>Mã đối chiếu</th>
+                <th>Thời gian tạo</th>
+                <th>Mã sao kê / Ghi chú</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
               {pendingQrPayments.map((payment) => (
                 <tr key={payment.paymentId}>
-                  <td>{payment.orderId || '—'}</td>
+                  <td><strong>{payment.orderId || '—'}</strong><br /><small style={{ color: 'var(--text-muted)' }}>{payment.paymentId}</small></td>
+                  <td><code>{payment.transferContent || payment.orderId || '—'}</code></td>
                   <td><strong>{formatMoney(payment.amount)}</strong></td>
-                  <td>{payment.paymentId}</td>
+                  <td>{payment.createdAt ? new Date(payment.createdAt).toLocaleString('vi-VN') : '—'}</td>
+                  <td>
+                    <input
+                      type="text"
+                      className="form-control"
+                      style={{ minWidth: 150, fontSize: 13 }}
+                      placeholder="VD: FT2633012345"
+                      value={bankRefs[payment.paymentId] || ''}
+                      onChange={(e) => setBankRefs((prev) => ({ ...prev, [payment.paymentId]: e.target.value }))}
+                    />
+                  </td>
                   <td>
                     <button
                       className="btn btn-sm btn-primary"
                       disabled={confirmingPaymentId === payment.paymentId}
                       onClick={() => handleConfirmQrPayment(payment)}
                     >
-                      {confirmingPaymentId === payment.paymentId ? 'Đang xác nhận...' : 'Xác nhận khách đã thanh toán'}
+                      {confirmingPaymentId === payment.paymentId ? 'Đang xác nhận...' : 'Xác nhận đã nhận tiền'}
                     </button>
                   </td>
                 </tr>

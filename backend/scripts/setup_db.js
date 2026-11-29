@@ -49,6 +49,7 @@ async function main() {
     path.resolve(__dirname, '../../database/migrations/009_auth_refresh_sessions.sql'),
     path.resolve(__dirname, '../../database/migrations/010_booking_checkin_mvp.sql'),
     path.resolve(__dirname, '../../database/migrations/011_payment_qr_order_support.sql'),
+    path.resolve(__dirname, '../../database/migrations/012_payment_provider_fields.sql'),
   ];
 
   for (const filePath of files) {

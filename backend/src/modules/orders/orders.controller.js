@@ -18,6 +18,7 @@ const {
   Notification,
 } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const emailService = require('../../services/email.service');
 
 // Helper to generate unique order code dùng crypto để tránh collision
 const generateOrderCode = () => {
@@ -135,7 +136,7 @@ const checkout = async (req, res, next) => {
     if (!/^\+?[0-9]{9,15}$/.test(guestPhone)) {
       throw createError('Số điện thoại không hợp lệ', 400);
     }
-    if (!['BankTransfer', 'QRCode', 'Momo', 'VNPay', 'Cash'].includes(paymentMethod)) {
+    if (!['BankTransfer', 'QRCode', 'Momo', 'ZaloPay', 'VNPay', 'Cash'].includes(paymentMethod)) {
       throw createError('Phương thức thanh toán không hợp lệ', 400);
     }
 
@@ -195,8 +196,15 @@ const checkout = async (req, res, next) => {
         transaction,
       });
 
-      if (!room || room.status === 'Deactivated' || room.status === 'Maintenance') {
-        throw createError(`Phòng ${room ? room.room_number : roomId} hiện không khả dụng`, 400);
+      if (!room) {
+        throw createError(`Không tìm thấy phòng ${roomId}`, 404, 'ROOM_NOT_FOUND');
+      }
+      if (!room.is_active || !['Available', 'Reserved'].includes(room.status)) {
+        throw createError(
+          `Phòng ${room.room_number} hiện không khả dụng`,
+          409,
+          'ROOM_NOT_AVAILABLE'
+        );
       }
 
       // AUD-004: Dùng SELECT FOR UPDATE để tránh race condition overbooking
@@ -205,18 +213,19 @@ const checkout = async (req, res, next) => {
         where: {
           room_id: roomId,
           status: { [Op.in]: ['Pending', 'Confirmed', 'CheckedIn'] },
-          [Op.or]: [
-            { checkin_date: { [Op.between]: [checkinDate, checkoutDate] } },
-            { checkout_date: { [Op.between]: [checkinDate, checkoutDate] } },
-            { checkin_date: { [Op.lte]: checkinDate }, checkout_date: { [Op.gte]: checkoutDate } },
-          ],
+          checkin_date: { [Op.lt]: checkoutDate },
+          checkout_date: { [Op.gt]: checkinDate },
         },
         lock: transaction.LOCK.UPDATE,
         transaction,
       });
 
       if (conflict) {
-        throw createError(`Phòng ${room.room_number} đã có người đặt trong thời gian bạn chọn`, 409);
+        throw createError(
+          `Phòng ${room.room_number} đã có người đặt trong thời gian bạn chọn`,
+          409,
+          'ROOM_NOT_AVAILABLE'
+        );
       }
 
       const cin = new Date(checkinDate);
@@ -354,7 +363,7 @@ const checkout = async (req, res, next) => {
         discount_amount: discountAmount,
         final_amount: finalAmount,
         payment_status: 'PENDING',
-        order_status: 'CONFIRMED', // Immediately confirmed on checkout in demo/PWA
+        order_status: paymentMethod === 'Cash' ? 'CONFIRMED' : 'PENDING_PAYMENT',
         contact_name: guestName,
         contact_email: guestEmail,
         contact_phone: guestPhone,
@@ -494,10 +503,14 @@ const checkout = async (req, res, next) => {
       BankTransfer: 'BankTransfer',
       QRCode: 'QRCode',
       Momo: 'Momo',
+      ZaloPay: 'ZaloPay',
       VNPay: 'VNPay',
       Cash: 'Cash',
     };
     const resolvedMethod = paymentMethodMap[paymentMethod] || 'BankTransfer';
+    const paymentExpiresAt = paymentMethod === 'Cash'
+      ? null
+      : new Date(Date.now() + 15 * 60 * 1000);
 
     await Payment.create(
       {
@@ -506,9 +519,10 @@ const checkout = async (req, res, next) => {
         hotel_branch_id: validatedHotelItems[0]?.room.hotel_branch_id || null,
         amount: finalAmount,
         payment_method: resolvedMethod,
-        transaction_ref: `TXN-${Date.now()}`,
+        transaction_ref: `TXN-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
         status: 'Pending',
-        notes: `Thanh toán đơn hàng ${orderCode}`,
+        expires_at: paymentExpiresAt,
+        notes: JSON.stringify({ orderId: orderCode, ...(paymentExpiresAt ? { expiresAt: paymentExpiresAt.toISOString() } : {}) }),
       },
       { transaction }
     );
@@ -563,6 +577,14 @@ const checkout = async (req, res, next) => {
 
     await transaction.commit();
     req.io?.emit('order:new', { orderCode, totalAmount: finalAmount });
+    await emailService.sendOrderConfirmation({
+      to: createdOrder.contact_email,
+      name: createdOrder.contact_name,
+      orderCode: createdOrder.order_code,
+      amount: createdOrder.final_amount,
+      paymentPending: createdOrder.payment_status !== 'PAID' && createdOrder.order_status !== 'CONFIRMED',
+      items: createdOrder.items || [],
+    });
     res.status(201).json(responsePayload);
   } catch (err) {
     if (transaction && !transaction.finished) await transaction.rollback();

@@ -21,6 +21,7 @@ const errorHandler = (err, req, res, next) => {
   if (err.name === 'SequelizeUniqueConstraintError') {
     return res.status(409).json({
       success: false,
+      code: 'DUPLICATE_ENTRY',
       message: 'Duplicate entry',
       field: err.errors[0]?.path,
     });
@@ -30,6 +31,7 @@ const errorHandler = (err, req, res, next) => {
   if (err.isOperational) {
     return res.status(err.statusCode || 400).json({
       success: false,
+      ...(err.code ? { code: err.code } : {}),
       message: err.message,
     });
   }
@@ -52,10 +54,11 @@ const errorHandler = (err, req, res, next) => {
 /**
  * Create an operational error (expected business logic error)
  */
-const createError = (message, statusCode = 400) => {
+const createError = (message, statusCode = 400, code) => {
   const err = new Error(message);
   err.isOperational = true;
   err.statusCode = statusCode;
+  if (code) err.code = code;
   return err;
 };
 

@@ -27,6 +27,7 @@ services:
       - ./database/migrations/009_auth_refresh_sessions.sql:/docker-entrypoint-initdb.d/10-auth-refresh-sessions.sql
       - ./database/migrations/010_booking_checkin_mvp.sql:/docker-entrypoint-initdb.d/11-booking-checkin-mvp.sql
       - ./database/migrations/011_payment_qr_order_support.sql:/docker-entrypoint-initdb.d/12-payment-qr-order-support.sql
+      - ./database/migrations/012_payment_provider_fields.sql:/docker-entrypoint-initdb.d/13-payment-provider-fields.sql
     networks:
       - hotel_net
     healthcheck:
@@ -42,6 +43,8 @@ services:
       dockerfile: Dockerfile
     container_name: hotel_backend
     restart: unless-stopped
+    env_file:
+      - ./backend/.env
     depends_on:
       db:
         condition: service_healthy

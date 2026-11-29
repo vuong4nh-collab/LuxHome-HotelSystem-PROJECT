@@ -11,6 +11,7 @@ import AccountTab from './components/AccountTab.jsx';
 import TourSection from './components/TourSection.jsx';
 import CarSection from './components/CarSection.jsx';
 import AccessibleDialog from './components/AccessibleDialog.jsx';
+import PaymentResultView from './components/PaymentResultView.jsx';
 
 const USER_STORAGE_KEY = 'luxstay_customer_user';
 
@@ -115,7 +116,12 @@ export default function App() {
   });
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
-  const [activeTab, setActiveTab] = useState('explore');
+  const [activeTab, setActiveTab] = useState(() =>
+    window.location.pathname === '/payment/result' ? 'payment-result' : 'explore'
+  );
+  const [paymentResultRef] = useState(() =>
+    new URLSearchParams(window.location.search).get('ref') || ''
+  );
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   const [waitingServiceWorker, setWaitingServiceWorker] = useState(null);
   const [applyingServiceWorkerUpdate, setApplyingServiceWorkerUpdate] = useState(false);
@@ -814,6 +820,21 @@ export default function App() {
 
   </header>}
 
+      {/* PAYMENT RESULT ROUTE (/payment/result?ref=...) */}
+      {activeTab === 'payment-result' && (
+        <PaymentResultView
+          txnRef={paymentResultRef}
+          onBackHome={() => {
+            window.history.replaceState({}, '', '/');
+            setActiveTab('explore');
+          }}
+          onViewOrders={() => {
+            window.history.replaceState({}, '', '/');
+            setActiveTab('orders');
+          }}
+        />
+      )}
+
       {/* TAB 1: EXPLORE / SEARCH ROOMS */}
       {activeTab === 'explore' && (
         <main className="explore-main">
@@ -906,6 +927,7 @@ export default function App() {
                 <div className="hotel-date-edit">
                   <span><CalendarDays size={12} aria-hidden="true" /> Chỉnh ngày</span>
                   <input
+                    id="booking-checkin-date"
                     type="date"
                     className="hotel-date-native-input"
                     value={bookingForm.checkIn}
@@ -932,6 +954,7 @@ export default function App() {
                 <div className="hotel-date-edit">
                   <span><CalendarDays size={12} aria-hidden="true" /> Chỉnh ngày</span>
                   <input
+                    id="booking-checkout-date"
                     type="date"
                     className="hotel-date-native-input"
                     value={bookingForm.checkOut}
@@ -1310,8 +1333,16 @@ export default function App() {
           user={user}
           bookingForm={bookingForm}
           onClose={() => setShowBookingModal(null)}
+          onChangeDates={() => {
+            setShowBookingModal(null);
+            setTimeout(() => document.getElementById('booking-checkin-date')?.focus(), 0);
+          }}
+          onViewSimilarRooms={() => {
+            setShowBookingModal(null);
+            loadAvailableRooms();
+          }}
           onLoginRequest={() => { setShowBookingModal(null); setAuthMode('login'); setAuthModalOpen(true); setAuthError(''); }}
-          onConfirm={async ({ contactInfo, bookingMode, totalPrice }) => {
+          onConfirm={async ({ contactInfo, bookingMode, totalPrice, idempotencyKey }) => {
             // Sync contactInfo back into bookingForm state
             setBookingForm((prev) => ({
               ...prev,
@@ -1346,7 +1377,9 @@ export default function App() {
               booking_source: user ? 'Web' : 'Guest',
             };
 
-            const response = await api.post('/bookings', payload);
+            const response = await api.post('/bookings', payload, {
+              headers: { 'Idempotency-Key': idempotencyKey },
+            });
             const createdBooking = response?.data?.data;
 
             const newBk = {
@@ -1363,6 +1396,8 @@ export default function App() {
 
             return {
               bookingId: createdBooking?.id,
+              bookingCode: createdBooking?.booking_code || response?.data?.bookingCode,
+              emailSent: response?.data?.emailSent === true,
               booking: createdBooking,
             };
           }}

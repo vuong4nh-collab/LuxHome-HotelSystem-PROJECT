@@ -1428,6 +1428,10 @@ button, input, textarea, select {
 .bf-btn-primary:hover:not(:disabled) {
   background: var(--brand-primary-dark);
 }
+.bf-btn-primary:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
 
 .bf-payment-grid {
   display: grid;
@@ -1898,6 +1902,45 @@ button, input, textarea, select {
   padding: 10px 12px;
   border-radius: var(--radius-sm);
   font-size: 12px;
+}
+.bf-error-guidance p {
+  margin: 6px 0 0;
+  line-height: 1.5;
+}
+.bf-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.bf-error-actions button {
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  color: inherit;
+  background: transparent;
+  padding: 6px 12px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bf-btn-resend-email {
+  margin-top: 8px;
+  padding: 7px 12px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  color: var(--brand-primary);
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.bf-btn-resend-email:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.bf-email-send-error {
+  margin: 8px 0 0;
+  color: var(--status-error);
 }
 .bf-btn-row { display: flex; gap: 8px; margin-top: 4px; }
 .bf-btn-back {

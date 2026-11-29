@@ -69,5 +69,5 @@ export const processPayment = (invoiceId, payload) =>
 export const fetchPendingQrPayments = () =>
   api.get('/payments/staff/pending').then((r) => r.data);
 
-export const confirmQrPayment = (paymentId) =>
-  api.post(`/payments/staff/${encodeURIComponent(paymentId)}/confirm`).then((r) => r.data);
+export const confirmQrPayment = (paymentId, payload = {}) =>
+  api.post(`/payments/staff/${encodeURIComponent(paymentId)}/confirm`, payload).then((r) => r.data);

@@ -12,6 +12,8 @@ const sequelize = require('./config/database');
 const { authenticate, authorize } = require('./middlewares/auth');
 const { errorHandler } = require('./middlewares/errorHandler');
 const { lookupBooking, getArrivals, staffCheckIn } = require('./modules/bookings/bookings.controller');
+const { startPaymentJobs } = require('./jobs/paymentExpiry.job');
+const { verifySmtpConnection } = require('./services/email.service');
 
 // ── Route imports ────────────────────────────────────────────
 const authRoutes         = require('./modules/auth/auth.routes');
@@ -43,6 +45,7 @@ const server = http.createServer(app);
 const allowedOrigins = [
   process.env.CLIENT_STAFF_URL,
   process.env.CLIENT_CUSTOMER_URL,
+  process.env.PWA_URL,
   ...(process.env.NODE_ENV !== 'production' ? ['http://localhost:3001', 'http://localhost:3002', 'http://localhost:3000'] : []),
 ].filter(Boolean);
 
@@ -226,6 +229,8 @@ const startServer = async () => {
     console.log(`🚀 Hotel Management API running on port ${selectedPort}`);
     console.log(`📋 Environment: ${process.env.NODE_ENV}`);
     console.log(`🔗 Health: http://localhost:${selectedPort}/health`);
+    verifySmtpConnection();
+    startPaymentJobs();
   });
 
   return selectedPort;

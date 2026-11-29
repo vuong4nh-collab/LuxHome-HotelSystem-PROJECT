@@ -328,11 +328,11 @@ export default function AccountTab({
                 <div className="setting-label">
                   <Mail size={18} />
                   <div>
-                    <strong>Email xác nhận đặt phòng</strong>
-                    <span>Tự động gửi hóa đơn &amp; lịch trình qua email</span>
+                    <strong>Email xác nhận đơn hàng</strong>
+                    <span>Gửi xác nhận đặt chỗ và thanh toán khi máy chủ đã cấu hình SMTP</span>
                   </div>
                 </div>
-                <span className="feature-unavailable-badge">Chưa khả dụng</span>
+                <span className="feature-unavailable-badge">Tùy cấu hình máy chủ</span>
               </div>
 
               <div className="setting-action-row">

@@ -29,6 +29,10 @@ export default function OrdersTab({
   const [error, setError] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [showPaymentModal, setShowPaymentModal] = useState(null);
+  const [orderPaySession, setOrderPaySession] = useState(null);
+  const [orderPayLoading, setOrderPayLoading] = useState(false);
+  const [orderPayError, setOrderPayError] = useState('');
+  const [orderPayStatus, setOrderPayStatus] = useState('pending');
   const [showCancelModal, setShowCancelModal] = useState(null);
   const [cancelLoading, setCancelLoading] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -135,18 +139,57 @@ export default function OrdersTab({
     }
   };
 
-  const handlePayOrder = async (orderId) => {
+  const startOrderPayment = async (order, method = 'vietqr') => {
+    setShowPaymentModal(order);
+    setOrderPayLoading(true);
+    setOrderPayError('');
+    setOrderPayStatus('pending');
     try {
-      await api.post(`/orders/${orderId}/pay`, { paymentMethod: 'BankTransfer' });
-      setShowPaymentModal(null);
-      if (selectedOrder) {
-        setSelectedOrder({ ...selectedOrder, payment_status: 'PAID', order_status: 'CONFIRMED' });
+      const { data } = await api.post('/payments/create', {
+        orderId: order.order_code,
+        method,
+      });
+      const session = data?.data;
+      setOrderPaySession(session);
+      if ((method === 'momo' || method === 'zalopay') && session?.payUrl) {
+        window.location.href = session.payUrl;
       }
-      await fetchOrders();
     } catch (err) {
-      alert('Xác nhận thanh toán thất bại.');
+      setOrderPayError(err.response?.data?.message || 'Không thể khởi tạo thanh toán.');
+    } finally {
+      setOrderPayLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!showPaymentModal || !orderPaySession?.paymentId || orderPayStatus === 'success') {
+      return undefined;
+    }
+    let cancelled = false;
+    let timer = null;
+    const poll = async () => {
+      try {
+        const { data } = await api.get(`/payments/${encodeURIComponent(orderPaySession.paymentId)}/status`);
+        const st = String(data?.data?.status || '').toLowerCase();
+        if (!cancelled && st) {
+          setOrderPayStatus(st);
+          if (st === 'success') {
+            await fetchOrders();
+            return;
+          }
+          if (st === 'failed' || st === 'expired') return;
+        }
+      } catch {
+        // ignore poll error
+      }
+      if (!cancelled) timer = setTimeout(poll, 3000);
+    };
+    poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [showPaymentModal, orderPaySession, orderPayStatus]);
 
   const handleCopy = (text) => {
     navigator.clipboard.writeText(text);
@@ -316,7 +359,7 @@ export default function OrdersTab({
                           className="btn-card-pay"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setShowPaymentModal(ord);
+                            startOrderPayment(ord, 'vietqr');
                           }}
                         >
                           <QrCode size={14} /> Thanh Toán
@@ -511,7 +554,7 @@ export default function OrdersTab({
                 <button
                   type="button"
                   className="btn-pay-now"
-                  onClick={() => setShowPaymentModal(selectedOrder)}
+                  onClick={() => startOrderPayment(selectedOrder, 'vietqr')}
                 >
                   <QrCode size={16} /> Thanh Toán Đơn Hàng
                 </button>
@@ -521,16 +564,16 @@ export default function OrdersTab({
         </AccessibleDialog>
       )}
 
-      {/* Payment QR Modal */}
+      {/* Payment QR / Wallet Modal */}
       {showPaymentModal && (
         <AccessibleDialog
           className="order-detail-backdrop"
           ariaLabelledBy="order-payment-title"
-          onClose={() => setShowPaymentModal(null)}
-          onClick={(event) => event.target === event.currentTarget && setShowPaymentModal(null)}
+          onClose={() => { setShowPaymentModal(null); setOrderPaySession(null); setOrderPayError(''); }}
+          onClick={(event) => event.target === event.currentTarget && (setShowPaymentModal(null), setOrderPaySession(null), setOrderPayError(''))}
         >
           <div className="qr-pay-modal" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="modal-close-btn" onClick={() => setShowPaymentModal(null)} aria-label="Đóng thanh toán đơn hàng">
+            <button type="button" className="modal-close-btn" onClick={() => { setShowPaymentModal(null); setOrderPaySession(null); setOrderPayError(''); }} aria-label="Đóng thanh toán đơn hàng">
               <X size={20} />
             </button>
 
@@ -541,40 +584,71 @@ export default function OrdersTab({
             </div>
 
             <div className="qr-pay-body">
-              <div className="vietqr-wrap">
-                <img
-                  src={PAYMENT_QR_IMAGE_URL}
-                  alt="Mã QR thanh toán của khách sạn"
-                  className="qr-img"
-                />
-              </div>
-
-              <div className="bank-card-info">
-                <div><span>Ngân hàng:</span> <strong>Viettel Money / MB Bank</strong></div>
-                <div><span>Số tài khoản:</span> <strong>9704 2292 0063 8433 044</strong></div>
-                <div><span>Số tiền:</span> <strong className="text-price">{Number(showPaymentModal.final_amount).toLocaleString('vi-VN')} đ</strong></div>
-                <div>
-                  <span>Nội dung:</span>
-                  <button
-                    type="button"
-                    className="copyable-pill"
-                    onClick={() => handleCopy(showPaymentModal.order_code)}
-                    aria-label={`Sao chép nội dung chuyển khoản ${showPaymentModal.order_code}`}
-                  >
-                    {showPaymentModal.order_code} <Copy size={12} />
-                  </button>
+              {orderPayError && (
+                <div className="data-load-error" role="alert" style={{ marginBottom: 12 }}>
+                  <AlertCircle size={16} /> <span>{orderPayError}</span>
                 </div>
-              </div>
-              {copied && <p className="copy-tag">Đã sao chép nội dung chuyển khoản!</p>}
+              )}
+
+              {orderPayLoading ? (
+                <div className="orders-loading-state">
+                  <RefreshCw size={22} className="spin-icon" />
+                  <p>Đang tạo phiên thanh toán...</p>
+                </div>
+              ) : (
+                <>
+                  <div className="vietqr-wrap">
+                    <img
+                      src={orderPaySession?.qrImageUrl || PAYMENT_QR_IMAGE_URL}
+                      alt="Mã QR thanh toán của khách sạn"
+                      className="qr-img"
+                    />
+                  </div>
+
+                  <div className="bank-card-info">
+                    <div><span>Ngân hàng:</span> <strong>{orderPaySession?.bankName || 'MB Bank / Viettel Money'}</strong></div>
+                    <div><span>Số tài khoản:</span> <strong>{orderPaySession?.bankAccount || '9704229200638433044'}</strong></div>
+                    <div><span>Số tiền:</span> <strong className="text-price">{Number(showPaymentModal.final_amount).toLocaleString('vi-VN')} đ</strong></div>
+                    <div>
+                      <span>Nội dung:</span>
+                      <button
+                        type="button"
+                        className="copyable-pill"
+                        onClick={() => handleCopy(orderPaySession?.transferContent || showPaymentModal.order_code)}
+                        aria-label={`Sao chép nội dung chuyển khoản ${orderPaySession?.transferContent || showPaymentModal.order_code}`}
+                      >
+                        {orderPaySession?.transferContent || showPaymentModal.order_code} <Copy size={12} />
+                      </button>
+                    </div>
+                  </div>
+                  {copied && <p className="copy-tag">Đã sao chép nội dung chuyển khoản!</p>}
+                  <p style={{ fontSize: 12, color: orderPayStatus === 'success' ? '#16A34A' : '#B45309', marginTop: 8, textAlign: 'center' }}>
+                    {orderPayStatus === 'success'
+                      ? '✓ Thanh toán đã được khách sạn xác nhận!'
+                      : '⏳ Chờ khách sạn xác nhận chuyển khoản (tự động cập nhật)...'}
+                  </p>
+                </>
+              )}
             </div>
 
-            <div className="qr-pay-footer">
+            <div className="qr-pay-footer" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn-confirm-paid"
-                onClick={() => handlePayOrder(showPaymentModal.id)}
+                style={{ flex: 1, background: '#A50064' }}
+                disabled={orderPayLoading}
+                onClick={() => startOrderPayment(showPaymentModal, 'momo')}
               >
-                Tôi Đã Chuyển Khoản Xong ✓
+                <CreditCard size={14} /> MoMo
+              </button>
+              <button
+                type="button"
+                className="btn-confirm-paid"
+                style={{ flex: 1, background: '#0068FF' }}
+                disabled={orderPayLoading}
+                onClick={() => startOrderPayment(showPaymentModal, 'zalopay')}
+              >
+                <CreditCard size={14} /> ZaloPay
               </button>
             </div>
           </div>

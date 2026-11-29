@@ -306,12 +306,17 @@ const Payment = sequelize.define('Payment', {
   order_id: { type: DataTypes.INTEGER, allowNull: true },
   hotel_branch_id: { type: DataTypes.INTEGER, allowNull: true },
   amount: { type: DataTypes.DECIMAL(12,2), allowNull: false },
-  payment_method: { type: DataTypes.ENUM('Cash','CreditCard','BankTransfer','QRCode','Momo','VNPay'), defaultValue: 'Cash' },
+  payment_method: { type: DataTypes.ENUM('Cash','CreditCard','BankTransfer','QRCode','Momo','ZaloPay','VNPay'), defaultValue: 'Cash' },
   transaction_ref: DataTypes.STRING(100),
-  status: { type: DataTypes.ENUM('Pending','Success','Failed','Refunded'), defaultValue: 'Pending' },
+  provider_txn_id: DataTypes.STRING(100),
+  raw_response: DataTypes.JSON,
+  status: { type: DataTypes.ENUM('Pending','Success','Failed','Expired','Refunded'), defaultValue: 'Pending' },
   processed_by: DataTypes.INTEGER,
   paid_at: { type: DataTypes.DATE, defaultValue: DataTypes.NOW },
+  expires_at: DataTypes.DATE,
   notes: DataTypes.STRING(255),
+  confirmed_by: DataTypes.INTEGER,
+  confirmed_at: DataTypes.DATE,
 }, { tableName: 'payments', timestamps: false });
 
 // ── Notification ──────────────────────────────────────────────

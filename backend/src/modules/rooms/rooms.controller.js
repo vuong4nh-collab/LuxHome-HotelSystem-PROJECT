@@ -51,7 +51,7 @@ const getAvailableRooms = async (req, res, next) => {
 
     const where = {
       is_active: true,
-      status: { [Op.in]: ['Available'] },
+      status: { [Op.in]: ['Available', 'Reserved'] },
       id: { [Op.notIn]: bookedRoomIds.length ? bookedRoomIds : [0] },
     };
     if (hotel_branch_id) where.hotel_branch_id = parseInt(hotel_branch_id);

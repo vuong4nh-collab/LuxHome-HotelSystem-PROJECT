@@ -1,10 +1,24 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
-const { sequelize, Booking, Customer, Room, RoomType, Invoice, Notification, BookingQRToken, AuditLog, StayRegistration } = require('../../models');
+const {
+  sequelize,
+  Booking,
+  Customer,
+  Room,
+  RoomType,
+  Invoice,
+  Notification,
+  BookingQRToken,
+  AuditLog,
+  StayRegistration,
+  CheckoutIdempotency,
+} = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const { generateBookingCode, hashQrToken, generateQrToken } = require('../../utils/bookingCode');
+const emailService = require('../../services/email.service');
 
 const lookupIdempotency = new Map();
+const BOOKING_IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 const safeModelCreate = async (Model, payload, options = {}) => {
   try {
@@ -98,8 +112,61 @@ const getBookingById = async (req, res, next) => {
 
 // POST /api/bookings
 const createBooking = async (req, res, next) => {
-  const transaction = await sequelize.transaction();
+  const rawIdempotencyKey = req.headers['idempotency-key'];
+  if (rawIdempotencyKey !== undefined &&
+      (typeof rawIdempotencyKey !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(rawIdempotencyKey))) {
+    return next(createError('Idempotency-Key không hợp lệ', 400, 'INVALID_IDEMPOTENCY_KEY'));
+  }
+
+  let transaction;
   try {
+    transaction = await sequelize.transaction();
+    let idempotencyRecord = null;
+    if (rawIdempotencyKey) {
+      const requestHash = crypto.createHash('sha256')
+        .update(JSON.stringify({ userId: req.user?.id || null, body: req.body || {} }))
+        .digest('hex');
+      const scopedKey = `booking:${crypto.createHash('sha256')
+        .update(`${req.user?.id || 'guest'}:${rawIdempotencyKey}`)
+        .digest('hex')}`;
+      const [record, created] = await CheckoutIdempotency.findOrCreate({
+        where: { idempotency_key: scopedKey },
+        defaults: {
+          request_hash: requestHash,
+          expires_at: new Date(Date.now() + BOOKING_IDEMPOTENCY_TTL_MS),
+        },
+        transaction,
+      });
+
+      if (!created) {
+        await transaction.rollback();
+        if (new Date(record.expires_at).getTime() <= Date.now()) {
+          return next(createError(
+            'Idempotency key đã hết hạn; vui lòng gửi yêu cầu mới',
+            409,
+            'IDEMPOTENCY_KEY_EXPIRED'
+          ));
+        }
+        if (record.request_hash !== requestHash) {
+          return next(createError(
+            'Idempotency key đã được dùng cho yêu cầu khác',
+            409,
+            'IDEMPOTENCY_KEY_REUSED'
+          ));
+        }
+        if (!record.response_json) {
+          return next(createError(
+            'Yêu cầu đặt phòng với khóa này đang được xử lý',
+            409,
+            'BOOKING_IN_PROGRESS'
+          ));
+        }
+        return res.status(201).json(record.response_json);
+      }
+
+      idempotencyRecord = record;
+    }
+
     const {
       customer_id,
       room_id,
@@ -152,13 +219,24 @@ const createBooking = async (req, res, next) => {
 
     if (!resolvedRoomId && room_type_id) {
       room = await Room.findOne({
-        where: { room_type_id, status: 'Available', is_active: true, hotel_branch_id: hotel_branch_id || 1 },
+        where: {
+          room_type_id,
+          status: { [Op.in]: ['Available', 'Reserved'] },
+          is_active: true,
+          hotel_branch_id: hotel_branch_id || 1,
+        },
         include: [{ model: RoomType, as: 'roomType' }],
         order: [['id', 'ASC']],
         lock: transaction.LOCK.UPDATE,
         transaction,
       });
-      if (!room) throw createError('No available room found for the selected room type', 409);
+      if (!room) {
+        throw createError(
+          'Room is already booked for the selected dates',
+          409,
+          'ROOM_NOT_AVAILABLE'
+        );
+      }
       resolvedRoomId = room.id;
     }
 
@@ -171,24 +249,31 @@ const createBooking = async (req, res, next) => {
     });
 
     if (!room) throw createError('Room not found', 404);
-    if (room.status === 'Deactivated' || room.status === 'Maintenance') {
-      throw createError('Room is not available', 400);
+    if (!room.is_active || !['Available', 'Reserved'].includes(room.status)) {
+      throw createError(
+        'Room is already booked for the selected dates',
+        409,
+        'ROOM_NOT_AVAILABLE'
+      );
     }
 
     const conflict = await Booking.findOne({
       where: {
         room_id: resolvedRoomId,
         status: { [Op.in]: ['Pending','Confirmed','CheckedIn'] },
-        [Op.or]: [
-          { checkin_date: { [Op.between]: [checkin_date, checkout_date] } },
-          { checkout_date: { [Op.between]: [checkin_date, checkout_date] } },
-          { checkin_date: { [Op.lte]: checkin_date }, checkout_date: { [Op.gte]: checkout_date } },
-        ],
+        checkin_date: { [Op.lt]: checkout_date },
+        checkout_date: { [Op.gt]: checkin_date },
       },
       lock: transaction.LOCK.UPDATE,
       transaction,
     });
-    if (conflict) throw createError('Room is already booked for the selected dates', 409);
+    if (conflict) {
+      throw createError(
+        'Room is already booked for the selected dates',
+        409,
+        'ROOM_NOT_AVAILABLE'
+      );
+    }
 
     const cin = new Date(checkin_date);
     const cout = new Date(checkout_date);
@@ -254,26 +339,89 @@ const createBooking = async (req, res, next) => {
       related_type: 'booking',
     }, { transaction });
 
-    await transaction.commit();
-
-    req.io?.emit('booking:new', { bookingId: booking.id, room_number: room.room_number });
-
     const fullBooking = await Booking.findByPk(booking.id, {
       include: [
         { model: Customer, as: 'customer', attributes: ['id','full_name','email','phone'] },
         { model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] },
       ],
+      transaction,
     });
 
-    res.status(201).json({
+    const responsePayload = {
       success: true,
       message: 'Booking created successfully',
       bookingCode: booking?.booking_code || bookingCode,
       qrToken,
       data: fullBooking,
+      emailSent: false,
+    };
+
+    if (idempotencyRecord) {
+      await idempotencyRecord.update({ response_json: responsePayload }, { transaction });
+    }
+
+    await transaction.commit();
+
+    req.io?.emit('booking:new', { bookingId: booking.id, room_number: room.room_number });
+    const emailResult = await emailService.sendBookingConfirmation({
+      to: fullBooking?.guest_email || fullBooking?.booker_email || normalizedGuestEmail,
+      name: fullBooking?.guest_name || normalizedGuestName,
+      bookingCode: fullBooking?.booking_code || bookingCode,
+      checkIn: fullBooking?.checkin_date || checkin_date,
+      checkOut: fullBooking?.checkout_date || checkout_date,
+      roomName: fullBooking?.room?.roomType?.name || fullBooking?.room?.room_number,
+      amount: fullBooking?.room_price_total || roomPriceTotal,
     });
+    responsePayload.emailSent = emailResult.sent === true;
+    if (idempotencyRecord) {
+      try {
+        await idempotencyRecord.update({ response_json: responsePayload });
+      } catch (error) {
+        console.error('[bookings] Failed to persist email delivery status:', error.message);
+      }
+    }
+
+    res.status(201).json(responsePayload);
   } catch (err) {
-    await transaction.rollback();
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
+};
+
+// POST /api/bookings/resend-confirmation
+const resendBookingConfirmation = async (req, res, next) => {
+  try {
+    const bookingCode = String(req.body?.bookingCode || '').trim().toUpperCase();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[A-Z0-9-]{4,32}$/.test(bookingCode) ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 100) {
+      throw createError('Mã đặt phòng hoặc email không hợp lệ', 400, 'INVALID_RESEND_REQUEST');
+    }
+
+    const booking = await Booking.findOne({
+      where: {
+        booking_code: bookingCode,
+        status: { [Op.in]: ['Pending', 'Confirmed', 'CheckedIn'] },
+        [Op.or]: [{ guest_email: email }, { booker_email: email }],
+      },
+      include: [{ model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] }],
+    });
+    if (!booking) {
+      throw createError('Không tìm thấy đặt phòng khớp với email đã nhập', 404, 'BOOKING_NOT_FOUND');
+    }
+
+    const emailResult = await emailService.sendBookingConfirmation({
+      to: email,
+      name: booking.guest_name || booking.booker_name,
+      bookingCode: booking.booking_code,
+      checkIn: booking.checkin_date,
+      checkOut: booking.checkout_date,
+      roomName: booking.room?.roomType?.name || booking.room?.room_number,
+      amount: booking.room_price_total,
+    });
+
+    res.json({ success: true, emailSent: emailResult.sent === true });
+  } catch (err) {
     next(err);
   }
 };
@@ -560,6 +708,7 @@ module.exports = {
   getAllBookings,
   getBookingById,
   createBooking,
+  resendBookingConfirmation,
   confirmBooking,
   cancelBooking,
   lookupBooking,

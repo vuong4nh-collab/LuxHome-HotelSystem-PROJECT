@@ -32,6 +32,21 @@ const WALLET_CONFIG = {
   zalopay: { label: "ZaloPay", icon: "💙", color: "#0068FF", bg: "#F0F6FF" },
 };
 
+const isRoomAvailable = async ({ room, bookingForm }) => {
+  const { data } = await api.get("/rooms/available", {
+    params: {
+      checkin_date: bookingForm?.checkIn,
+      checkout_date: bookingForm?.checkOut,
+      num_guests: bookingForm?.guests || 1,
+      hotel_branch_id: room?.hotel_branch_id,
+    },
+  });
+  if (!Array.isArray(data?.data)) {
+    throw new Error("Dữ liệu tình trạng phòng không hợp lệ.");
+  }
+  return data.data.some((availableRoom) => Number(availableRoom.id) === Number(room?.id));
+};
+
 /* ─────────────────────────────────────────────────────────────
    Sub-component: QR Bank Payment
    Luồng: createQr → hiển thị QR + đếm ngược → polling status
@@ -39,6 +54,8 @@ const WALLET_CONFIG = {
 function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
   const [qrState, setQrState] = useState("loading"); // loading | ready | expired | success | failed
   const [qrImageUrl, setQrImageUrl] = useState("");
+  const [transferContent, setTransferContent] = useState("");
+  const [bankInfo, setBankInfo] = useState({ bankName: "MB Bank / Viettel Money", bankAccount: "9704229200638433044", bankAccountName: "NGUYEN MINH VUONG" });
   const [paymentId, setPaymentId] = useState("");
   const [trackingUnavailable, setTrackingUnavailable] = useState(false);
   const [statusCheckMessage, setStatusCheckMessage] = useState("");
@@ -53,15 +70,27 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
     setTrackingUnavailable(false);
     setStatusCheckMessage("");
     setPaymentId("");
-    setQrImageUrl(PAYMENT_QR_IMAGE_URL);
-    setQrState("ready");
 
     try {
       const { data } = await api.post("/payments/qr", { orderId, amount });
-      setPaymentId(data.data.paymentId);
+      const payload = data.data || {};
+      setPaymentId(payload.paymentId || "");
+      setQrImageUrl(payload.qrImageUrl || PAYMENT_QR_IMAGE_URL);
+      setTransferContent(payload.transferContent || orderId);
+      if (payload.bankName || payload.bankAccount) {
+        setBankInfo({
+          bankName: payload.bankName || "MB Bank / Viettel Money",
+          bankAccount: payload.bankAccount || "9704229200638433044",
+          bankAccountName: payload.bankAccountName || "NGUYEN MINH VUONG",
+        });
+      }
+      setQrState("ready");
     } catch (err) {
       console.error("Could not start QR payment status tracking:", err);
+      setQrImageUrl(PAYMENT_QR_IMAGE_URL);
+      setTransferContent(orderId);
       setTrackingUnavailable(true);
+      setQrState("ready");
     }
   }, [orderId, amount]);
 
@@ -144,9 +173,9 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
   return (
     <div className="pay-qr-wrapper">
       <div className="pay-qr-bank-info">
-        <span>🏦 Viettel Money / MB Bank</span>
-        <span style={{ fontWeight: 700 }}>9704 2292 0063 8433 044</span>
-        <span style={{ color: "var(--text-secondary)", fontSize: 11 }}>NGUYEN MINH VUONG</span>
+        <span>🏦 {bankInfo.bankName}</span>
+        <span style={{ fontWeight: 700 }}>{bankInfo.bankAccount}</span>
+        <span style={{ color: "var(--text-secondary)", fontSize: 11 }}>{bankInfo.bankAccountName}</span>
       </div>
       <img
         src={qrImageUrl}
@@ -158,10 +187,10 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
         {Number(amount).toLocaleString("vi-VN")} <span>VNĐ</span>
       </div>
       <p className="pay-qr-hint">
-        Quét mã QR, nhập số tiền hiển thị và nội dung chuyển khoản nếu ứng dụng yêu cầu.
+        Quét mã QR, kiểm tra số tiền hiển thị và nội dung chuyển khoản.
       </p>
       <p className="pay-qr-hint">
-        Nội dung chuyển khoản: <strong>{orderId}</strong>
+        Nội dung chuyển khoản: <strong>{transferContent || orderId}</strong>
       </p>
       {paymentId && (
         <p className="pay-qr-hint">
@@ -236,12 +265,10 @@ function WalletPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
     setWalletState("redirecting");
     try {
       const { data } = await api.post("/payments/wallet", { orderId, amount, wallet });
-      const { paymentId: pId, deeplink, webFallbackUrl: fbUrl } = data.data;
-      setWebFallbackUrl(fbUrl);
-
-      // Điều hướng deep link theo spec
-      window.location.href = deeplink;
-      setupVisibilityDetection(pId);
+      const { payUrl, webFallbackUrl: fbUrl } = data.data;
+      const targetUrl = payUrl || fbUrl;
+      setWebFallbackUrl(targetUrl);
+      window.location.href = targetUrl;
     } catch {
       setWalletState("failed");
     }
@@ -331,6 +358,8 @@ export default function BookingFlow({
   user,
   bookingForm: initialForm,
   onClose,
+  onChangeDates,
+  onViewSimilarRooms,
   onConfirm,
   onLoginRequest,
 }) {
@@ -351,9 +380,41 @@ export default function BookingFlow({
   const [appliedCoupon, setAppliedCoupon] = useState(false);
   const [selectedPayment, setSelectedPayment] = useState("qr"); // qr | momo | zalopay
   const [bookingRef, setBookingRef] = useState("");
+  const [fallbackBookingRef, setFallbackBookingRef] = useState("");
+  const [serverBookingCode, setServerBookingCode] = useState("");
+  const [confirmationEmail, setConfirmationEmail] = useState("");
+  const [emailSent, setEmailSent] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [resendEmailError, setResendEmailError] = useState("");
   const [orderId, setOrderId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [availability, setAvailability] = useState("checking");
+  const [bookingCreated, setBookingCreated] = useState(false);
+  const idempotencyRequest = useRef({ fingerprint: null, key: null });
+  const fallbackBookingReference = useRef("");
+  const submitInProgress = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    setAvailability("checking");
+
+    isRoomAvailable({ room, bookingForm: initialForm })
+      .then((available) => {
+        if (!active) return;
+        setAvailability(available ? "available" : "unavailable");
+        setError(available ? "" : { code: "ROOM_NOT_AVAILABLE" });
+      })
+      .catch(() => {
+        if (!active) return;
+        setAvailability("unknown");
+        setError("Không thể kiểm tra tình trạng phòng lúc này. Hãy thử tiếp tục để kiểm tra lại.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [room?.id, room?.hotel_branch_id, initialForm?.checkIn, initialForm?.checkOut, initialForm?.guests]);
 
   const nights = Math.max(
     1,
@@ -372,6 +433,7 @@ export default function BookingFlow({
     Number(v || 0).toLocaleString("vi-VN", { maximumFractionDigits: 0 }) + " VNĐ";
 
   const handleModeChange = (mode) => {
+    if (bookingCreated) return;
     setBookingMode(mode);
     setStep(1);
     if (mode === "LOGGED_IN" && !user) { onLoginRequest?.(); return; }
@@ -385,21 +447,112 @@ export default function BookingFlow({
 
   // Bước 1 → 2: Tạo booking trên server, lấy orderId
   const handleGoToPayment = async () => {
+    if (submitInProgress.current || bookingCreated) return;
+    submitInProgress.current = true;
     setError("");
     setLoading(true);
     try {
-      const ref = "LUX-" + Math.floor(100_000 + Math.random() * 900_000);
-      setBookingRef(ref);
-      const result = await onConfirm?.({ contactInfo, bookingMode, usePoints, appliedCoupon, totalPrice, bookingRef: ref, selectedPayment });
-      const oid = result?.bookingId ? `BK${result.bookingId}` : ref;
+      const fingerprint = JSON.stringify({
+        roomId: room?.id,
+        checkIn: initialForm?.checkIn,
+        checkOut: initialForm?.checkOut,
+        guests: initialForm?.guests,
+        contactInfo,
+        bookingMode,
+      });
+      const isRetry = idempotencyRequest.current.fingerprint === fingerprint;
+      if (!isRetry) {
+        idempotencyRequest.current = { fingerprint, key: crypto.randomUUID() };
+        fallbackBookingReference.current = bookingMode === "GUEST"
+          ? `LUX-${Math.floor(100_000 + Math.random() * 900_000)}`
+          : "";
+      }
+
+      if (!isRetry && !await isRoomAvailable({ room, bookingForm: initialForm })) {
+        setAvailability("unavailable");
+        throw Object.assign(new Error(), { code: "ROOM_NOT_AVAILABLE" });
+      }
+
+      const result = await onConfirm?.({
+        contactInfo,
+        bookingMode,
+        usePoints,
+        appliedCoupon,
+        totalPrice,
+        selectedPayment,
+        idempotencyKey: idempotencyRequest.current.key,
+      });
+      const createdBookingId = result?.bookingId || result?.booking?.id;
+      if (!createdBookingId) {
+        throw new Error("Không nhận được mã đặt phòng. Vui lòng thử lại.");
+      }
+      const bookingCode = result?.bookingCode || result?.booking?.booking_code || `BK${createdBookingId}`;
+      setBookingRef(bookingCode);
+      setServerBookingCode(bookingCode);
+      setFallbackBookingRef(fallbackBookingReference.current);
+      setConfirmationEmail(contactInfo.email);
+      setEmailSent(result?.emailSent === true);
+      setResendEmailError("");
+      setContactInfo({ fullName: "", email: "", phone: "" });
+      setBookingCreated(true);
+      setAvailability("available");
+      const oid = `BK${createdBookingId}`;
       setOrderId(oid);
       setPayStep("choose");
       setStep(2);
     } catch (err) {
-      setError(err?.response?.data?.message || err?.message || "Không thể xử lý yêu cầu. Vui lòng thử lại.");
+      const code = err?.response?.data?.code || err?.code;
+      if (code === "ROOM_NOT_AVAILABLE") {
+        setAvailability("unavailable");
+        setError({ code });
+      } else if (code === "IDEMPOTENCY_KEY_REUSED" || code === "IDEMPOTENCY_KEY_EXPIRED") {
+        setError("Yêu cầu đặt phòng đã thay đổi hoặc hết hạn. Vui lòng kiểm tra lại thông tin rồi thử lại.");
+      } else {
+        setError("Không thể hoàn tất yêu cầu đặt phòng lúc này. Vui lòng thử lại.");
+      }
     } finally {
+      submitInProgress.current = false;
       setLoading(false);
     }
+  };
+
+  const handleResendConfirmation = async () => {
+    if (resendingEmail || !serverBookingCode || !confirmationEmail) return;
+    setResendingEmail(true);
+    setResendEmailError("");
+    try {
+      const { data } = await api.post("/bookings/resend-confirmation", {
+        bookingCode: serverBookingCode,
+        email: confirmationEmail,
+      });
+      const sent = data?.emailSent === true;
+      setEmailSent(sent);
+      if (!sent) {
+        setResendEmailError("Chưa gửi được email. Vui lòng kiểm tra cấu hình SMTP rồi thử lại.");
+      }
+    } catch {
+      setEmailSent(false);
+      setResendEmailError("Không thể gửi lại email lúc này. Vui lòng thử lại sau.");
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
+  const renderError = () => {
+    if (!error) return null;
+    if (typeof error === "object" && error.code === "ROOM_NOT_AVAILABLE") {
+      return (
+        <div className="bf-error bf-error-guidance" role="alert">
+          <strong>Phòng không còn trống trong thời gian bạn chọn.</strong>
+          <p>Có thể phòng vừa được đặt. Hãy đổi ngày hoặc xem các phòng tương tự.</p>
+          <div className="bf-error-actions">
+            <button type="button" onClick={onChangeDates || onClose}>Đổi ngày</button>
+            <button type="button" onClick={onViewSimilarRooms || onClose}>Xem phòng tương tự</button>
+          </div>
+        </div>
+      );
+    }
+    return <div className="bf-error" role="alert">{error}</div>;
   };
 
   // Thanh toán thành công (từ QR hoặc Wallet)
@@ -469,7 +622,7 @@ export default function BookingFlow({
               {bookingMode === "GUEST" ? (
                 <div className="bf-banner bf-banner-guest">
                   <UserX size={16} style={{ flexShrink: 0 }} />
-                  <div><strong>Khách Vãng Lai:</strong> Không cần tạo tài khoản. Xác nhận đặt phòng sẽ gửi về email.</div>
+                  <div><strong>Khách Vãng Lai:</strong> Không cần tạo tài khoản. Lưu mã đặt chỗ để tra cứu thông tin đặt phòng.</div>
                 </div>
               ) : (
                 <div className="bf-banner bf-banner-member">
@@ -525,10 +678,18 @@ export default function BookingFlow({
                 </div>
               )}
 
-              {error && <div className="bf-error">{error}</div>}
+              {renderError()}
 
-              <button className="bf-btn-primary" disabled={!isStep1Valid || loading} onClick={handleGoToPayment}>
-                {loading ? "Đang xử lý..." : <><span>Tiếp tục đến thanh toán</span> <ArrowRight size={16} /></>}
+              <button
+                className="bf-btn-primary"
+                disabled={!isStep1Valid || loading || availability === "checking" || availability === "unavailable"}
+                onClick={handleGoToPayment}
+              >
+                {loading
+                  ? "Đang xác nhận đặt phòng..."
+                  : availability === "checking"
+                    ? "Đang kiểm tra phòng..."
+                    : <><span>Tiếp tục đến thanh toán</span> <ArrowRight size={16} /></>}
               </button>
             </div>
           )}
@@ -576,7 +737,9 @@ export default function BookingFlow({
                         <strong className="bf-promo-name">Khách vãng lai không thể dùng mã giảm giá / điểm.</strong>
                         <span className="bf-promo-desc"> Đăng nhập để tiết kiệm thêm tới {(COUPON_DISCOUNT + POINTS_DISCOUNT).toLocaleString("vi-VN")} VNĐ.</span>
                       </div>
-                      <button className="bf-login-cta" onClick={() => handleModeChange("LOGGED_IN")}>Đăng nhập ngay</button>
+                      {!bookingCreated && (
+                        <button className="bf-login-cta" onClick={() => handleModeChange("LOGGED_IN")}>Đăng nhập ngay</button>
+                      )}
                     </div>
                   )}
 
@@ -626,9 +789,11 @@ export default function BookingFlow({
                   </div>
 
                   {/* Nút Thanh toán: chuyển sang panel thanh toán thực tế */}
-                  {error && <div className="bf-error">{error}</div>}
+                  {renderError()}
                   <div className="bf-btn-row">
-                    <button className="bf-btn-back" onClick={() => { setStep(1); setError(""); }}>Quay lại</button>
+                    {!bookingCreated && (
+                      <button className="bf-btn-back" onClick={() => { setStep(1); setError(""); }}>Quay lại</button>
+                    )}
                     <button className="bf-btn-pay"
                       onClick={() => setPayStep(selectedPayment === "qr" ? "qr" : "wallet")}>
                       {selectedPayment === "qr"
@@ -679,15 +844,52 @@ export default function BookingFlow({
               <h3 className="bf-confirm-title">Đặt phòng thành công!</h3>
               <p className="bf-confirm-ref">Mã đặt chỗ: <span className="bf-ref-code">{bookingRef}</span></p>
 
+              {bookingMode === "GUEST" && fallbackBookingRef && (
+                <p className="bf-confirm-ref">
+                  Mã dự phòng LuxHome: <span className="bf-ref-code">{fallbackBookingRef}</span>
+                </p>
+              )}
+
               {bookingMode === "GUEST" ? (
                 <div className="bf-confirm-info bf-confirm-guest">
                   <div className="bf-confirm-info-title"><Mail size={14} /> Tra cứu vé vãng lai:</div>
-                  <p>Vé điện tử đã được gửi tới <strong>{contactInfo.email}</strong>. Mã đặt chỗ: <strong>{bookingRef}</strong></p>
+                  {emailSent ? (
+                    <p>Vé điện tử đã được gửi tới <strong>{confirmationEmail}</strong>.</p>
+                  ) : (
+                    <>
+                      <p>Chưa gửi được email. Vui lòng lưu mã đặt chỗ và mã dự phòng LuxHome ở trên.</p>
+                      <button
+                        type="button"
+                        className="bf-btn-resend-email"
+                        onClick={handleResendConfirmation}
+                        disabled={resendingEmail}
+                      >
+                        {resendingEmail ? "Đang gửi lại..." : "Gửi lại email xác nhận"}
+                      </button>
+                      {resendEmailError && <p className="bf-email-send-error" role="alert">{resendEmailError}</p>}
+                    </>
+                  )}
                 </div>
               ) : (
                 <div className="bf-confirm-info bf-confirm-member">
                   <div className="bf-confirm-info-title"><History size={14} /> Đã lưu vào tài khoản:</div>
                   <p>Vé đã lưu vào <strong>Chuyến đi của tôi</strong>. Bạn nhận được <strong>{Math.floor(totalPrice / 1000).toLocaleString("vi-VN")} LuxStay Points</strong> cho giao dịch này!</p>
+                  {emailSent ? (
+                    <p>Email xác nhận đã được gửi tới <strong>{confirmationEmail}</strong>.</p>
+                  ) : (
+                    <>
+                      <p>Chưa gửi được email xác nhận. Bạn vẫn có thể tra cứu đặt phòng trong tài khoản.</p>
+                      <button
+                        type="button"
+                        className="bf-btn-resend-email"
+                        onClick={handleResendConfirmation}
+                        disabled={resendingEmail}
+                      >
+                        {resendingEmail ? "Đang gửi lại..." : "Gửi lại email xác nhận"}
+                      </button>
+                      {resendEmailError && <p className="bf-email-send-error" role="alert">{resendEmailError}</p>}
+                    </>
+                  )}
                 </div>
               )}
 

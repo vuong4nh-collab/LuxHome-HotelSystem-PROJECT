@@ -230,3 +230,184 @@ test('payment status endpoint exposes a staff-confirmed transfer as success', as
     Payment.findOne = originalFindOne;
   }
 });
+
+test('MoMo provider verifyIpn validates HMAC signature and momoIpn returns 204 on success', async () => {
+  const { momoIpn } = require('../src/modules/payments/payments.controller');
+  const momoProvider = require('../src/modules/payments/providers/momo.provider');
+  const origEnv = {
+    partner: process.env.MOMO_PARTNER_CODE,
+    access: process.env.MOMO_ACCESS_KEY,
+    secret: process.env.MOMO_SECRET_KEY,
+  };
+  const orig = {
+    findOne: Payment.findOne,
+    orderFindByPk: Order.findByPk,
+    notifCreate: Notification.create,
+    transaction: sequelize.transaction,
+  };
+
+  process.env.MOMO_PARTNER_CODE = 'MOMO_TEST';
+  process.env.MOMO_ACCESS_KEY = 'ACCESS_TEST';
+  process.env.MOMO_SECRET_KEY = 'SECRET_TEST_KEY';
+
+  const ipnBody = {
+    partnerCode: 'MOMO_TEST',
+    orderId: 'PAY-101-ABC',
+    requestId: 'PAY-101-ABC',
+    amount: 1100000,
+    orderInfo: 'Thanh toan don ORD-1',
+    orderType: 'momo_wallet',
+    transId: 987654321,
+    resultCode: 0,
+    message: 'Successful.',
+    payType: 'qr',
+    responseTime: 1700000000000,
+    extraData: '',
+  };
+  const raw =
+    `accessKey=${process.env.MOMO_ACCESS_KEY}&amount=${ipnBody.amount}&extraData=${ipnBody.extraData}` +
+    `&message=${ipnBody.message}&orderId=${ipnBody.orderId}&orderInfo=${ipnBody.orderInfo}&orderType=${ipnBody.orderType}` +
+    `&partnerCode=${ipnBody.partnerCode}&payType=${ipnBody.payType}&requestId=${ipnBody.requestId}` +
+    `&responseTime=${ipnBody.responseTime}&resultCode=${ipnBody.resultCode}&transId=${ipnBody.transId}`;
+  ipnBody.signature = crypto.createHmac('sha256', process.env.MOMO_SECRET_KEY).update(raw).digest('hex');
+
+  assert.equal(momoProvider.verifyIpn(ipnBody), true);
+  assert.equal(momoProvider.verifyIpn({ ...ipnBody, amount: 1 }), false);
+
+  const mockOrder = {
+    id: 55,
+    order_code: 'ORD-1',
+    async update(vals) { Object.assign(this, vals); },
+  };
+  const mockPayment = {
+    id: 101,
+    order_id: 55,
+    hotel_branch_id: null,
+    amount: 1100000,
+    status: 'Pending',
+    transaction_ref: 'PAY-101-ABC',
+    notes: JSON.stringify({ orderId: 'ORD-1' }),
+    async update(vals) { Object.assign(this, vals); },
+  };
+
+  sequelize.transaction = async () => ({
+    LOCK: { UPDATE: 'UPDATE' },
+    finished: false,
+    async commit() { this.finished = 'commit'; },
+    async rollback() { this.finished = 'rollback'; },
+  });
+  Payment.findOne = async () => mockPayment;
+  Order.findByPk = async () => mockOrder;
+  Notification.create = async () => ({});
+
+  try {
+    let statusCode;
+    await momoIpn(
+      { body: ipnBody },
+      { sendStatus(code) { statusCode = code; } },
+      (err) => { throw err; }
+    );
+    assert.equal(statusCode, 204);
+    assert.equal(mockPayment.status, 'Success');
+    assert.equal(mockPayment.provider_txn_id, '987654321');
+    assert.equal(mockOrder.payment_status, 'PAID');
+    assert.equal(mockOrder.order_status, 'CONFIRMED');
+
+    let badCode;
+    await momoIpn(
+      { body: { ...ipnBody, signature: '0'.repeat(64) } },
+      { sendStatus(code) { badCode = code; } },
+      (err) => { throw err; }
+    );
+    assert.equal(badCode, 400);
+  } finally {
+    process.env.MOMO_PARTNER_CODE = origEnv.partner;
+    process.env.MOMO_ACCESS_KEY = origEnv.access;
+    process.env.MOMO_SECRET_KEY = origEnv.secret;
+    Payment.findOne = orig.findOne;
+    Order.findByPk = orig.orderFindByPk;
+    Notification.create = orig.notifCreate;
+    sequelize.transaction = orig.transaction;
+  }
+});
+
+test('ZaloPay provider verifyCallback validates KEY2 MAC and zaloCallback marks payment paid', async () => {
+  const { zaloCallback } = require('../src/modules/payments/payments.controller');
+  const zaloProvider = require('../src/modules/payments/providers/zalopay.provider');
+  const origKey2 = process.env.ZLP_KEY2;
+  const orig = {
+    findOne: Payment.findOne,
+    orderFindByPk: Order.findByPk,
+    notifCreate: Notification.create,
+    transaction: sequelize.transaction,
+  };
+
+  process.env.ZLP_KEY2 = 'ZLP_KEY2_SECRET';
+  assert.match(zaloProvider.makeTxnRef(42), /^\d{6}_42$/);
+
+  const dataStr = JSON.stringify({
+    app_trans_id: '261129_42',
+    amount: 1700000,
+    zp_trans_id: 555666777,
+  });
+  const mac = crypto.createHmac('sha256', process.env.ZLP_KEY2).update(dataStr).digest('hex');
+
+  const mockOrder = {
+    id: 77,
+    order_code: 'ORD-77',
+    async update(vals) { Object.assign(this, vals); },
+  };
+  const mockPayment = {
+    id: 42,
+    order_id: 77,
+    hotel_branch_id: null,
+    amount: 1700000,
+    status: 'Pending',
+    transaction_ref: '261129_42',
+    notes: JSON.stringify({ orderId: 'ORD-77' }),
+    async update(vals) { Object.assign(this, vals); },
+  };
+
+  sequelize.transaction = async () => ({
+    LOCK: { UPDATE: 'UPDATE' },
+    finished: false,
+    async commit() { this.finished = 'commit'; },
+    async rollback() { this.finished = 'rollback'; },
+  });
+  Payment.findOne = async () => mockPayment;
+  Order.findByPk = async () => mockOrder;
+  Notification.create = async () => ({});
+
+  try {
+    let badRes;
+    await zaloCallback(
+      { body: { data: dataStr, mac: 'f'.repeat(64) } },
+      { json(p) { badRes = p; } }
+    );
+    assert.equal(badRes.return_code, -1);
+
+    let okRes;
+    await zaloCallback(
+      { body: { data: dataStr, mac } },
+      { json(p) { okRes = p; } }
+    );
+    assert.equal(okRes.return_code, 1);
+    assert.equal(mockPayment.status, 'Success');
+    assert.equal(mockPayment.provider_txn_id, '555666777');
+    assert.equal(mockOrder.payment_status, 'PAID');
+  } finally {
+    if (origKey2 === undefined) delete process.env.ZLP_KEY2;
+    else process.env.ZLP_KEY2 = origKey2;
+    Payment.findOne = orig.findOne;
+    Order.findByPk = orig.orderFindByPk;
+    Notification.create = orig.notifCreate;
+    sequelize.transaction = orig.transaction;
+  }
+});
+
+test('VietQR provider generates dynamic QR URL with amount and transfer content', async () => {
+  const vietqrProvider = require('../src/modules/payments/providers/vietqr.provider');
+  const res = await vietqrProvider.create({ txnRef: 'ORD-20261129-ABC123', amount: 1100000 });
+  assert.match(res.qrImageUrl, /^https:\/\/img\.vietqr\.io\/image\/\d+-\d+-compact2\.png\?amount=1100000/);
+  assert.match(res.transferContent, /^HTL/);
+});
