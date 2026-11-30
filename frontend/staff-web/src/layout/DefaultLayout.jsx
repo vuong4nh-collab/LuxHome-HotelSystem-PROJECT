@@ -1,16 +1,13 @@
 import React, { useState } from 'react';
 import AppSidebar from '../components/AppSidebar';
 import AppHeader from '../components/AppHeader';
-import AppBreadcrumb from '../components/AppBreadcrumb';
 import AppFooter from '../components/AppFooter';
-import Dashboard from '../views/dashboard/Dashboard';
 import HotelRooms from '../views/hotel/HotelRooms';
 import HotelBookings from '../views/hotel/HotelBookings';
 import HotelCheckInOut from '../views/hotel/HotelCheckInOut';
 import HotelHousekeeping from '../views/hotel/HotelHousekeeping';
 import HotelServices from '../views/hotel/HotelServices';
 import HotelInvoices from '../views/hotel/HotelInvoices';
-import PlaceholderPage from '../views/pages/PlaceholderPage';
 
 export default function DefaultLayout({
   user,
@@ -23,7 +20,7 @@ export default function DefaultLayout({
   onUpdateServiceStatus,
   onCreateBooking,
 }) {
-  const [activeNav, setActiveNav] = useState('dashboard');
+  const [activeNav, setActiveNav] = useState('bookings');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -32,7 +29,8 @@ export default function DefaultLayout({
   const [newBooking, setNewBooking] = useState({
     customerName: '', phone: '', email: '', roomId: '1', checkIn: '', checkOut: '', note: ''
   });
-
+  const [bookingError, setBookingError] = useState('');
+  const [bookingSaving, setBookingSaving] = useState(false);
 
   const handleToggleSidebar = () => {
     // If mobile width, toggle drawer, else toggle collapse
@@ -43,23 +41,37 @@ export default function DefaultLayout({
     }
   };
 
-  const handleCreateBookingSubmit = (e) => {
+  const handleCreateBookingSubmit = async (e) => {
     e.preventDefault();
-    onCreateBooking(newBooking);
-    setShowNewBookingModal(false);
-    setNewBooking({ customerName: '', phone: '', email: '', roomId: '1', checkIn: '', checkOut: '', note: '' });
+    setBookingError('');
+    if (newBooking.checkOut <= newBooking.checkIn) {
+      setBookingError('Ngày trả phòng phải sau ngày nhận phòng.');
+      return;
+    }
+
+    setBookingSaving(true);
+    try {
+      await onCreateBooking(newBooking);
+      setShowNewBookingModal(false);
+      setNewBooking({ customerName: '', phone: '', email: '', roomId: '1', checkIn: '', checkOut: '', note: '' });
+    } catch (error) {
+      setBookingError(error.response?.data?.message || error.message || 'Không thể tạo đặt phòng.');
+    } finally {
+      setBookingSaving(false);
+    }
   };
 
   const renderContent = () => {
     switch (activeNav) {
-      case 'dashboard':
-        return <Dashboard />;
       case 'rooms':
-        return <HotelRooms rooms={rooms} onUpdateRoomStatus={onUpdateRoomStatus} />;
+        return <HotelRooms onUpdateRoomStatus={onUpdateRoomStatus} />;
       case 'bookings':
         return (
           <HotelBookings
-            onOpenNewBooking={() => setShowNewBookingModal(true)}
+            onOpenNewBooking={() => {
+              setBookingError('');
+              setShowNewBookingModal(true);
+            }}
             onOpenInvoice={() => setActiveNav('invoices')}
           />
         );
@@ -81,22 +93,12 @@ export default function DefaultLayout({
         );
       case 'invoices':
         return <HotelInvoices />;
-      case 'theme-colors':
-        return <PlaceholderPage title="Colors" category="Theme" description="Bảng màu sắc chuẩn CoreUI Design Tokens được ứng dụng toàn hệ thống." />;
-      case 'theme-typography':
-        return <PlaceholderPage title="Typography" category="Theme" description="Hệ thống kiểu chữ Inter hiển thị rõ ràng, chuyên nghiệp cho ứng dụng quản trị." />;
-      case 'charts':
-        return <PlaceholderPage title="Charts" category="Components" description="Biểu đồ phân tích dữ liệu chuyên sâu với Recharts và SVG Rendering." />;
-      case 'widgets':
-        return <PlaceholderPage title="Widgets" category="Components" description="Các khối widget độc lập với mini-chart và chỉ số thời gian thực." />;
-      case 'docs':
-        return <PlaceholderPage title="Documentation" category="Extras" description="Tài liệu hướng dẫn triển khai và tích hợp API hệ thống LuxStay Hotel." />;
-      case 'users':
-        return <PlaceholderPage title="Users Management" category="System" description="Quản lý tài khoản Admin, Manager, Receptionist, Staff và Customer." />;
-      case 'settings':
-        return <PlaceholderPage title="System Settings" category="System" description="Cấu hình hệ thống, tích hợp thanh toán và thiết lập ca làm việc." />;
       default:
-        return <PlaceholderPage title={activeNav} category="Component" />;
+        return (
+          <div className="alert alert-danger" role="alert">
+            Không tìm thấy chức năng quản lý khách sạn này.
+          </div>
+        );
     }
   };
 
@@ -112,19 +114,12 @@ export default function DefaultLayout({
         onCloseMobile={() => setMobileOpen(false)}
       />
 
-      {/* 2. Main Wrapper (Header + Breadcrumb + Content + Footer) */}
+      {/* 2. Main Wrapper (Header + Content + Footer) */}
       <div className="layout-main-wrapper">
         <AppHeader
           onToggleSidebar={handleToggleSidebar}
-          activeNav={activeNav}
-          onSelectNav={setActiveNav}
           user={user}
           onLogout={onLogout}
-        />
-
-        <AppBreadcrumb
-          activeNav={activeNav}
-          onSelectNav={setActiveNav}
         />
 
         <main className="layout-content-body">
@@ -139,11 +134,12 @@ export default function DefaultLayout({
         <div className="modal-backdrop">
           <div className="modal-content">
             <div className="modal-header">
-              <h3>Tạo Đặt Phòng Trực Tiếp Hàng Lễ Tân</h3>
+              <h3>Tạo đặt phòng tại quầy</h3>
               <button type="button" className="btn-close" onClick={() => setShowNewBookingModal(false)}>✕</button>
             </div>
             <form onSubmit={handleCreateBookingSubmit}>
               <div className="modal-body">
+                {bookingError && <div className="alert alert-danger" role="alert">{bookingError}</div>}
                 <div className="form-group">
                   <label>Họ và tên khách hàng</label>
                   <input
@@ -158,11 +154,27 @@ export default function DefaultLayout({
                 <div className="form-group">
                   <label>Số điện thoại</label>
                   <input
-                    type="text"
+                    type="tel"
                     className="form-control"
                     placeholder="0987654321"
                     value={newBooking.phone}
                     onChange={(e) => setNewBooking({ ...newBooking, phone: e.target.value })}
+                    inputMode="numeric"
+                    pattern="0[0-9]{9}"
+                    minLength={10}
+                    maxLength={10}
+                    title="Nhập số điện thoại gồm 10 chữ số và bắt đầu bằng 0."
+                    required
+                  />
+                </div>
+                <div className="form-group">
+                  <label>Email khách hàng</label>
+                  <input
+                    type="email"
+                    className="form-control"
+                    placeholder="khach@example.com"
+                    value={newBooking.email}
+                    onChange={(e) => setNewBooking({ ...newBooking, email: e.target.value })}
                     required
                   />
                 </div>
@@ -188,6 +200,7 @@ export default function DefaultLayout({
                       className="form-control"
                       value={newBooking.checkIn}
                       onChange={(e) => setNewBooking({ ...newBooking, checkIn: e.target.value })}
+                      required
                     />
                   </div>
                   <div className="form-group">
@@ -197,14 +210,16 @@ export default function DefaultLayout({
                       className="form-control"
                       value={newBooking.checkOut}
                       onChange={(e) => setNewBooking({ ...newBooking, checkOut: e.target.value })}
+                      min={newBooking.checkIn || undefined}
+                      required
                     />
                   </div>
                 </div>
               </div>
               <div className="modal-footer">
-                <button type="button" className="btn btn-outline" onClick={() => setShowNewBookingModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary" style={{ backgroundColor: '#321fdb', borderColor: '#321fdb', color: '#fff' }}>
-                  Xác Nhận Đặt Phòng
+                <button type="button" className="btn btn-outline" onClick={() => setShowNewBookingModal(false)} disabled={bookingSaving}>Hủy</button>
+                <button type="submit" className="btn btn-primary" style={{ backgroundColor: '#321fdb', borderColor: '#321fdb', color: '#fff' }} disabled={bookingSaving}>
+                  {bookingSaving ? 'Đang tạo...' : 'Xác Nhận Đặt Phòng'}
                 </button>
               </div>
             </form>
