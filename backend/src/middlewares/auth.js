@@ -101,4 +101,11 @@ const optionalAuth = async (req, res, next) => {
   next();
 };
 
-module.exports = { authenticate, authorize, optionalAuth };
+const STAFF_ROLES = ['Admin', 'Receptionist'];
+
+/**
+ * Helper: Check whether the authenticated user has a staff role (Admin or Receptionist).
+ */
+const isStaffUser = (user) => Boolean(user && STAFF_ROLES.includes(user.role?.name));
+
+module.exports = { authenticate, authorize, optionalAuth, STAFF_ROLES, isStaffUser };

@@ -11,12 +11,12 @@ router.post('/zalopay/callback', express.json(), ctrl.zaloCallback);
 // AUD-014: Enable sandbox only when explicitly opted in for development or tests.
 if (process.env.NODE_ENV === 'test' ||
     (process.env.NODE_ENV === 'development' && process.env.ENABLE_PAYMENT_SANDBOX === 'true')) {
-  router.post('/sandbox-confirm', authenticate, authorize('Admin', 'Manager'), ctrl.sandboxConfirm);
+  router.post('/sandbox-confirm', authenticate, authorize('Admin'), ctrl.sandboxConfirm);
 }
 
 // ── Staff / Admin VietQR reconciliation endpoints ───────────────
-router.get('/staff/pending', authenticate, authorize('Admin', 'Manager', 'Receptionist'), ctrl.listPendingPayments);
-router.post('/staff/:paymentId/confirm', authenticate, authorize('Admin', 'Manager', 'Receptionist'), ctrl.confirmPaymentByStaff);
+router.get('/staff/pending', authenticate, authorize('Admin', 'Receptionist'), ctrl.listPendingPayments);
+router.post('/staff/:paymentId/confirm', authenticate, authorize('Admin', 'Receptionist'), ctrl.confirmPaymentByStaff);
 
 // ── Payment creation & status endpoints (hỗ trợ cả khách vãng lai & thành viên) ──
 router.use(optionalAuth);

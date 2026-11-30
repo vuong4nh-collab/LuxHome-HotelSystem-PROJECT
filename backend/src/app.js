@@ -134,9 +134,9 @@ app.use(`${API}/tours`,       toursRoutes);
 app.use(`${API}/cars`,        carRentalsRoutes);
 app.use(`${API}/orders`,      ordersRoutes);
 app.post(`${API}/checkout`,   ordersController.checkout);
-app.post('/staff/bookings/lookup', authenticate, authorize('Admin','Manager','Receptionist'), lookupBooking);
-app.get('/staff/arrivals', authenticate, authorize('Admin','Manager','Receptionist'), getArrivals);
-app.post('/staff/bookings/:bookingId/check-in', authenticate, authorize('Admin','Manager','Receptionist'), staffCheckIn);
+app.post('/staff/bookings/lookup', authenticate, authorize('Admin','Receptionist'), lookupBooking);
+app.get('/staff/arrivals', authenticate, authorize('Admin','Receptionist'), getArrivals);
+app.post('/staff/bookings/:bookingId/check-in', authenticate, authorize('Admin','Receptionist'), staffCheckIn);
 
 // City & Location nested endpoints for Tours & Cars
 app.get(`${API}/cities/:cityId/tours`, toursController.getToursByCity);

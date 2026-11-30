@@ -24,7 +24,7 @@ const VEHICLE_TYPES = [
   { id: 'Luxury', name: '✨ Xe sang VIP' },
 ];
 
-export default function CarSection({ onAddToCart, onDirectCheckout }) {
+export default function CarSection({ onAddToCart, onDirectCheckout, topHeader = null }) {
   const [cars, setCars] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -116,38 +116,41 @@ export default function CarSection({ onAddToCart, onDirectCheckout }) {
 
   return (
     <div className="car-section-container">
-      {/* Hero Banner */}
-      <div className="travel-hero-banner car-theme">
-        <div className="travel-hero-content">
-          <span className="hero-pill-badge">
-            <CarIcon size={13} /> Tự Do Lăn Bánh &amp; Khám Phá
-          </span>
-          <h2>Thuê Xe Du Lịch Tự Lái &amp; Có Tài Xế</h2>
-          <p>Dàn xe đời mới · Giao xe tận nơi · Bảo hiểm vật chất toàn diện</p>
-        </div>
+      {/* Khối đầu trang gộp Header + Hero thành một gradient liền mạch */}
+      <div className="pwa-top-area car-theme">
+        {topHeader}
+        <div className="travel-hero-banner car-theme">
+          <div className="travel-hero-content">
+            <span className="hero-pill-badge">
+              <CarIcon size={13} /> Tự Do Lăn Bánh &amp; Khám Phá
+            </span>
+            <h2>Thuê Xe Du Lịch Tự Lái &amp; Có Tài Xế</h2>
+            <p>Dàn xe đời mới · Giao xe tận nơi · Bảo hiểm vật chất toàn diện</p>
+          </div>
 
-        {/* City Filter */}
-        <div className="destination-pills-row" role="group" aria-label="Lọc theo điểm đến">
-          {CITIES.map((c) => (
-            <button key={c.id} type="button"
-              className={`dest-pill ${selectedCity === c.id ? 'active' : ''}`}
-              onClick={() => setSelectedCity(c.id)} aria-pressed={selectedCity === c.id}
-            >
-              <span aria-hidden="true">{c.emoji}</span> {c.name}
-            </button>
-          ))}
-        </div>
+          {/* City Filter */}
+          <div className="destination-pills-row" role="group" aria-label="Lọc theo điểm đến">
+            {CITIES.map((c) => (
+              <button key={c.id} type="button"
+                className={`dest-pill ${selectedCity === c.id ? 'active' : ''}`}
+                onClick={() => setSelectedCity(c.id)} aria-pressed={selectedCity === c.id}
+              >
+                <span aria-hidden="true">{c.emoji}</span> {c.name}
+              </button>
+            ))}
+          </div>
 
-        {/* Type Filter */}
-        <div className="type-pills-row" role="group" aria-label="Lọc theo loại xe">
-          {VEHICLE_TYPES.map((t) => (
-            <button key={t.id} type="button"
-              className={`type-pill ${selectedType === t.id ? 'active' : ''}`}
-              onClick={() => setSelectedType(t.id)} aria-pressed={selectedType === t.id}
-            >
-              {t.name}
-            </button>
-          ))}
+          {/* Type Filter */}
+          <div className="type-pills-row" role="group" aria-label="Lọc theo loại xe">
+            {VEHICLE_TYPES.map((t) => (
+              <button key={t.id} type="button"
+                className={`type-pill ${selectedType === t.id ? 'active' : ''}`}
+                onClick={() => setSelectedType(t.id)} aria-pressed={selectedType === t.id}
+              >
+                {t.name}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

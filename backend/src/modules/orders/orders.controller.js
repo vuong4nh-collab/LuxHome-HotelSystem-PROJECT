@@ -18,6 +18,7 @@ const {
   Notification,
 } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const { isStaffUser } = require('../../middlewares/auth');
 const emailService = require('../../services/email.service');
 
 // Helper to generate unique order code dùng crypto để tránh collision
@@ -602,7 +603,7 @@ const getAllOrders = async (req, res, next) => {
     if (payment_status) where.payment_status = payment_status;
 
     // AUD-008: Phân quyền & Chống IDOR
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
 
     if (req.user?.role?.name === 'Customer') {
       // Khách hàng đăng nhập: BẮT BUỘC chỉ xem đơn của chính mình
@@ -709,7 +710,7 @@ const getOrderById = async (req, res, next) => {
     }
 
     // AUD-008: Kiểm tra quyền xem đơn hàng
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
     if (!isStaff) {
       if (req.user?.role?.name === 'Customer') {
         const cust = await Customer.findOne({ where: { user_id: req.user.id } });
@@ -757,7 +758,7 @@ const cancelOrder = async (req, res, next) => {
     }
 
     // AUD-008: Kiểm tra quyền hủy đơn hàng
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
     if (!isStaff) {
       if (req.user?.role?.name === 'Customer') {
         const cust = await Customer.findOne({ where: { user_id: req.user.id } });

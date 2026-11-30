@@ -7,6 +7,7 @@ async function main() {
     host: 'localhost',
     user: 'root',
     password: '123456',
+    charset: 'UTF8MB4_UNICODE_CI',
     multipleStatements: true,
   });
 
@@ -31,6 +32,7 @@ async function main() {
     user: 'hotel_user',
     password: 'hotel123',
     database: 'hotel_management',
+    charset: 'UTF8MB4_UNICODE_CI',
     multipleStatements: true,
   });
   console.log('Connected as hotel_user to hotel_management');
@@ -50,6 +52,7 @@ async function main() {
     path.resolve(__dirname, '../../database/migrations/010_booking_checkin_mvp.sql'),
     path.resolve(__dirname, '../../database/migrations/011_payment_qr_order_support.sql'),
     path.resolve(__dirname, '../../database/migrations/012_payment_provider_fields.sql'),
+    path.resolve(__dirname, '../../database/migrations/013_consolidate_three_roles.sql'),
   ];
 
   for (const filePath of files) {

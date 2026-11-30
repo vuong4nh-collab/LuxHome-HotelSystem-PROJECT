@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Home, ClipboardList, KeyRound, UserRound, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw, Hotel, Map, CarFront, Sparkles } from 'lucide-react';
+import { Home, ClipboardList, KeyRound, UserRound, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw, Hotel, Map, CarFront, Sparkles, ShieldCheck, Headphones, BadgePercent } from 'lucide-react';
 import api from './api';
 import ConciergeChat from './components/ConciergeChat.jsx';
 import BookingFlow from './components/BookingFlow.jsx';
@@ -19,6 +19,16 @@ const getDateInputValue = (offsetDays = 0, fromDate = new Date()) => {
   const date = new Date(fromDate);
   date.setDate(date.getDate() + offsetDays);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+};
+
+const handlePopularDestination = (destination) => {
+  selectDestination({
+    label: destination.name,
+    city: destination.name,
+    citySlug: destination.slug,
+  });
+  setActiveTab('hotel');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
 const FALLBACK_DESTINATIONS = [
@@ -53,6 +63,29 @@ const FALLBACK_DESTINATIONS = [
     { id: 20, name: 'Phú Nhuận', slug: 'phu-nhuan' },
     { id: 21, name: 'Quận 7', slug: 'quan-7' },
   ] },
+];
+
+const POPULAR_DESTINATIONS = [
+  {
+    name: 'Hà Nội',
+    slug: 'ha-noi',
+    image: 'https://images.unsplash.com/photo-1509030450996-dd1a26dda07a?auto=format&fit=crop&w=640&q=80',
+  },
+  {
+    name: 'Đà Nẵng',
+    slug: 'da-nang',
+    image: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?auto=format&fit=crop&w=640&q=80',
+  },
+  {
+    name: 'Phú Quốc',
+    slug: 'phu-quoc',
+    image: 'https://images.unsplash.com/photo-1510414842594-a61c69b5ae57?auto=format&fit=crop&w=640&q=80',
+  },
+  {
+    name: 'Đà Lạt',
+    slug: 'da-lat',
+    image: 'https://images.unsplash.com/photo-1570168007204-dfb528c6958f?auto=format&fit=crop&w=640&q=80',
+  },
 ];
 
 const normalizePlace = (value) => String(value || '')
@@ -144,6 +177,10 @@ export default function App() {
   const [destinationGroups, setDestinationGroups] = useState(FALLBACK_DESTINATIONS);
   const [hotelDirectory, setHotelDirectory] = useState([]);
   const [hotelResults, setHotelResults] = useState([]);
+  const [featuredHotels, setFeaturedHotels] = useState([]);
+  const [featuredHotelsLoading, setFeaturedHotelsLoading] = useState(false);
+  const [featuredHotelsError, setFeaturedHotelsError] = useState('');
+  const [featuredHotelsAttempt, setFeaturedHotelsAttempt] = useState(0);
   const [selectedHotel, setSelectedHotel] = useState(null);
   const [hotelsLoading, setHotelsLoading] = useState(false);
   const [hotelSearchError, setHotelSearchError] = useState('');
@@ -415,6 +452,72 @@ export default function App() {
   }, [activeTab, hotelSearchAttempt, selectedDestinationCity, selectedDestinationCitySlug, selectedDestinationLocationSlug, selectedHotelId, bookingForm.checkIn, bookingForm.checkOut, hotelGuestCounts.adults, hotelGuestCounts.children]);
 
   useEffect(() => {
+    if (activeTab !== 'explore') return undefined;
+    let isCurrentRequest = true;
+
+    const loadFeaturedHotels = async () => {
+      setFeaturedHotelsLoading(true);
+      setFeaturedHotelsError('');
+
+      try {
+        const guests = Math.max(1, hotelGuestCounts.adults + hotelGuestCounts.children);
+        const [{ data: hotelResponse }, { data: roomResponse }] = await Promise.all([
+          api.get('/hotels/search', {
+            params: {
+              checkIn: bookingForm.checkIn,
+              checkOut: bookingForm.checkOut,
+              guests,
+            },
+          }),
+          api.get('/rooms/available', {
+            params: {
+              checkin_date: bookingForm.checkIn,
+              checkout_date: bookingForm.checkOut,
+              num_guests: guests,
+            },
+          }),
+        ]);
+
+        if (!Array.isArray(hotelResponse?.data) || !Array.isArray(roomResponse?.data)) {
+          throw new Error('Dữ liệu khách sạn trả về không hợp lệ.');
+        }
+
+        const rooms = roomResponse.data.map(mapAvailableRoom);
+        const results = hotelResponse.data.map((hotel) => {
+          const branches = hotel.branches || [];
+          const branchIds = new Set(branches.map((branch) => String(branch.id)));
+          const availableRooms = rooms.filter((room) => branchIds.has(String(room.hotel_branch_id)));
+          const prices = availableRooms.map((room) => room.price).filter((price) => price > 0);
+
+          return {
+            ...hotel,
+            branches,
+            rooms: availableRooms,
+            startingPrice: prices.length ? Math.min(...prices) : 0,
+            heroImage: hotel.image_url || availableRooms[0]?.image || 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1000&q=80',
+            displayAddress: hotel.address || branches[0]?.address || hotel.city,
+            reviewCount: Number(hotel.review_count || hotel.rating_count || 0),
+          };
+        }).filter((hotel) => hotel.rooms.length > 0)
+          .sort((a, b) => Number(b.average_rating || b.star_rating || 0) - Number(a.average_rating || a.star_rating || 0))
+          .slice(0, 6);
+
+        if (isCurrentRequest) setFeaturedHotels(results);
+      } catch (error) {
+        if (isCurrentRequest) {
+          setFeaturedHotels([]);
+          setFeaturedHotelsError(error.response?.data?.message || error.message || 'Không thể tải gợi ý khách sạn lúc này.');
+        }
+      } finally {
+        if (isCurrentRequest) setFeaturedHotelsLoading(false);
+      }
+    };
+
+    loadFeaturedHotels();
+    return () => { isCurrentRequest = false; };
+  }, [activeTab, bookingForm.checkIn, bookingForm.checkOut, featuredHotelsAttempt, hotelGuestCounts.adults, hotelGuestCounts.children]);
+
+  useEffect(() => {
     if (!user) return;
 
     setBookingForm((prev) => ({
@@ -679,6 +782,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openFeaturedHotel = (hotel) => {
+    const city = hotel.city || hotel.branches?.[0]?.city || '';
+    const matchingCity = destinationGroups.find((destination) => normalizePlace(destination.name) === normalizePlace(city));
+    setHotelDestination(city);
+    setSelectedDestinationCity(city);
+    setSelectedDestinationCitySlug(matchingCity?.slug || normalizePlace(city).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''));
+    setSelectedDestinationLocationSlug('');
+    setSelectedHotelId(String(hotel.id));
+    openHotelDetail(hotel);
+  };
+
   const filteredHotelResults = hotelResults.filter((hotel) => {
     const matchesStars = !minimumStars || Number(hotel.star_rating || 0) >= minimumStars;
     const matchesPrice = !hotel.startingPrice || hotel.startingPrice <= maximumPrice;
@@ -759,6 +873,51 @@ export default function App() {
     setAuthError('');
   };
 
+  const appHeader = !isHotelFlow ? (
+    <header className={`pwa-header ${activeTab === 'explore' ? 'pwa-header-home' : ''}`}>
+      <div className="brand-logo">
+        <img className="brand-logo-image" src="/icons/icon-192.png" alt="" />
+        <div className="brand-copy">
+          <span className="brand-name">LuxHome</span>
+          <h1>{activeTab === 'explore' ? `Xin chào, ${user?.full_name?.split(' ')[0] || 'bạn'}` : 'Kỳ nghỉ của bạn'}</h1>
+        </div>
+      </div>
+
+      {user ? (
+        <div className="header-user-wrap">
+          <span className="header-user-name">{user.full_name || 'Khách hàng'}</span>
+          {tripItems.length > 0 && (
+            <button
+              type="button"
+              className="header-logout-btn"
+              aria-label={`Mở chuyến đi, ${tripItems.length} dịch vụ`}
+              onClick={() => setTripCartOpen(true)}
+            >
+              <ShoppingBag size={15} aria-hidden="true" /> {tripItems.length}
+            </button>
+          )}
+          <button type="button" className="header-logout-btn" onClick={handleLogout}>Đăng xuất</button>
+        </div>
+      ) : (
+        <div className="header-user-wrap">
+          {tripItems.length > 0 && (
+            <button
+              type="button"
+              className="header-logout-btn"
+              aria-label={`Mở chuyến đi, ${tripItems.length} dịch vụ`}
+              onClick={() => setTripCartOpen(true)}
+            >
+              <ShoppingBag size={15} aria-hidden="true" /> {tripItems.length}
+            </button>
+          )}
+          <button type="button" className="header-guest-login-btn" onClick={requestLogin}>
+            Đăng nhập
+          </button>
+        </div>
+      )}
+    </header>
+  ) : null;
+
   return (
     <div className={`pwa-container ${isHotelFlow ? 'hotel-flow-active' : ''}`}>
       {isOffline && (
@@ -776,49 +935,8 @@ export default function App() {
           )}
         </div>
       )}
-      {!isHotelFlow && <header className={`pwa-header ${activeTab === 'explore' ? 'pwa-header-home' : ''}`}>
-        <div className="brand-logo">
-          <span className="crown-icon">👋</span>
-          <div className="brand-copy">
-            <span className="brand-name">LuxHome</span>
-            <h1>{activeTab === 'explore' ? `Xin chào, ${user?.full_name?.split(' ')[0] || 'bạn'}` : 'Kỳ nghỉ của bạn'}</h1>
-          </div>
-        </div>
-
-        {user ? (
-          <div className="header-user-wrap">
-            <span className="header-user-name">{user.full_name || 'Khách hàng'}</span>
-            {tripItems.length > 0 && (
-              <button
-                type="button"
-                className="header-logout-btn"
-                aria-label={`Mở chuyến đi, ${tripItems.length} dịch vụ`}
-                onClick={() => setTripCartOpen(true)}
-              >
-                <ShoppingBag size={15} aria-hidden="true" /> {tripItems.length}
-              </button>
-            )}
-            <button type="button" className="header-logout-btn" onClick={handleLogout}>Đăng xuất</button>
-          </div>
-        ) : (
-          <div className="header-user-wrap">
-            {tripItems.length > 0 && (
-              <button
-                type="button"
-                className="header-logout-btn"
-                aria-label={`Mở chuyến đi, ${tripItems.length} dịch vụ`}
-                onClick={() => setTripCartOpen(true)}
-              >
-                <ShoppingBag size={15} aria-hidden="true" /> {tripItems.length}
-              </button>
-            )}
-            <button type="button" className="header-guest-login-btn" onClick={() => { setAuthMode('login'); setAuthModalOpen(true); setAuthError(''); }}>
-              Đăng nhập
-            </button>
-          </div>
-        )}
-
-  </header>}
+      {/* Với tab tour/car, appHeader được đặt bên trong .pwa-top-area của từng section */}
+      {activeTab !== 'tour' && activeTab !== 'car' && appHeader}
 
       {/* PAYMENT RESULT ROUTE (/payment/result?ref=...) */}
       {activeTab === 'payment-result' && (
@@ -858,6 +976,134 @@ export default function App() {
 
           {homeNotice && <div className="home-notice" role="status">{homeNotice}</div>}
 
+          <section className="home-search-section" aria-labelledby="home-search-title">
+            <div className="home-search-heading">
+              <span className="home-search-mark"><Search size={18} aria-hidden="true" /></span>
+              <div>
+                <h2 id="home-search-title">Tìm chỗ nghỉ tiếp theo</h2>
+                <p>Chọn điểm đến và ngày lưu trú của bạn</p>
+              </div>
+            </div>
+            <form className="hotel-search-panel home-search-panel" onSubmit={handleHotelSearch}>
+              <button type="button" className="home-destination-field" onClick={openDestinationPicker}>
+                <MapPin size={17} aria-hidden="true" />
+                <span>
+                  <small>Điểm đến</small>
+                  <strong>{hotelDestination || 'Bạn muốn đi đâu?'}</strong>
+                </span>
+                <ArrowRight size={16} aria-hidden="true" />
+              </button>
+              <div className="home-search-date-row">
+                <label className="search-control">
+                  <span><CalendarDays size={14} aria-hidden="true" /> Nhận phòng</span>
+                  <input
+                    type="date"
+                    value={bookingForm.checkIn}
+                    min={getDateInputValue()}
+                    aria-label="Ngày nhận phòng"
+                    onChange={(event) => {
+                      const checkIn = event.target.value;
+                      setBookingForm((previous) => ({
+                        ...previous,
+                        checkIn,
+                        checkOut: previous.checkOut <= checkIn
+                          ? getDateInputValue(1, new Date(`${checkIn}T00:00:00`))
+                          : previous.checkOut,
+                      }));
+                    }}
+                  />
+                </label>
+                <label className="search-control">
+                  <span><CalendarDays size={14} aria-hidden="true" /> Trả phòng</span>
+                  <input
+                    type="date"
+                    value={bookingForm.checkOut}
+                    min={bookingForm.checkIn || getDateInputValue(1)}
+                    aria-label="Ngày trả phòng"
+                    onChange={(event) => setBookingForm((previous) => ({ ...previous, checkOut: event.target.value }))}
+                  />
+                </label>
+              </div>
+              <label className="search-control home-guest-select">
+                <span><Users size={14} aria-hidden="true" /> Số khách</span>
+                <select
+                  value={hotelGuestCounts.adults + hotelGuestCounts.children}
+                  aria-label="Số khách"
+                  onChange={(event) => {
+                    const adults = Number(event.target.value);
+                    setHotelGuestCounts((previous) => ({ ...previous, adults, children: 0 }));
+                    setBookingForm((previous) => ({ ...previous, guests: adults }));
+                  }}
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
+                    <option key={count} value={count}>{count} khách</option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" className="home-search-submit"><Search size={17} aria-hidden="true" /> Tìm phòng</button>
+            </form>
+          </section>
+
+          <section className="explore-section destination-section" aria-labelledby="popular-destinations-title">
+            <div className="explore-section-heading">
+              <div>
+                <h2 id="popular-destinations-title">Điểm đến phổ biến</h2>
+                <p className="home-section-caption">Khám phá những nơi được yêu thích</p>
+              </div>
+            </div>
+            <div className="popular-destination-list">
+              {POPULAR_DESTINATIONS.map((destination) => (
+                <button
+                  key={destination.slug}
+                  type="button"
+                  className="popular-destination-card"
+                  onClick={() => handlePopularDestination(destination)}
+                  aria-label={`Tìm khách sạn tại ${destination.name}`}
+                >
+                  <img src={destination.image} alt="" loading="lazy" />
+                  <span>{destination.name}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {(featuredHotelsLoading || featuredHotels.length > 0 || featuredHotelsError) && (
+            <section className="explore-section featured-hotels-section" aria-labelledby="featured-hotels-title">
+              <div className="explore-section-heading">
+                <div>
+                  <h2 id="featured-hotels-title">Khách sạn nổi bật</h2>
+                  <p className="home-section-caption">Gợi ý còn phòng cho ngày bạn chọn</p>
+                </div>
+                <button type="button" className="text-link" onClick={scrollToRooms}>Xem tất cả</button>
+              </div>
+              {featuredHotelsLoading ? (
+                <div className="suggest-list" aria-label="Đang tải khách sạn nổi bật" aria-busy="true">
+                  {[1, 2, 3].map((item) => <div key={item} className="hotel-skeleton-card"><span /><i /><i /></div>)}
+                </div>
+              ) : featuredHotelsError ? (
+                <div className="home-featured-error" role="alert">
+                  <span>{featuredHotelsError}</span>
+                  <button type="button" onClick={() => setFeaturedHotelsAttempt((attempt) => attempt + 1)}>
+                    <RefreshCw size={14} aria-hidden="true" /> Thử lại
+                  </button>
+                </div>
+              ) : (
+                <div className="suggest-list">
+                  {featuredHotels.map((hotel) => (
+                    <button key={hotel.id} type="button" className="suggest-card" onClick={() => openFeaturedHotel(hotel)}>
+                      <img className="suggest-image" src={hotel.heroImage} alt={hotel.name} loading="lazy" />
+                      <span className="suggest-info">
+                        <strong className="suggest-name">{hotel.name}</strong>
+                        <span className="suggest-rating">★ {Number(hotel.average_rating || hotel.star_rating || 0).toFixed(1)} · {hotel.city || 'Việt Nam'}</span>
+                        <span className="suggest-price">{hotel.startingPrice ? <>{formatCurrency(hotel.startingPrice)} <small>/ đêm</small></> : 'Xem giá phòng'}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
           <section className="explore-section">
             <div className="explore-section-heading">
               <h2>Ưu đãi &amp; khuyến mãi</h2>
@@ -879,12 +1125,45 @@ export default function App() {
             </div>
           </section>
 
+          <section className="explore-section home-service-section" aria-labelledby="home-services-title">
+            <div className="explore-section-heading">
+              <div>
+                <h2 id="home-services-title">Tour &amp; thuê xe hot</h2>
+                <p className="home-section-caption">Thêm trải nghiệm cho chuyến đi của bạn</p>
+              </div>
+            </div>
+            <div className="home-service-cards">
+              <button type="button" className="home-service-card home-tour-card" onClick={() => handleCategoryClick('tour')}>
+                <span className="home-service-icon"><Map size={19} aria-hidden="true" /></span>
+                <span><strong>Tour du lịch</strong><small>Khám phá điểm đến theo cách riêng</small></span>
+                <ArrowRight size={17} aria-hidden="true" />
+              </button>
+              <button type="button" className="home-service-card home-car-card" onClick={() => handleCategoryClick('car')}>
+                <span className="home-service-icon"><CarFront size={19} aria-hidden="true" /></span>
+                <span><strong>Thuê xe</strong><small>Chủ động lịch trình, thoải mái di chuyển</small></span>
+                <ArrowRight size={17} aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+
+          <section className="explore-section home-benefits-section" aria-labelledby="home-benefits-title">
+            <div className="explore-section-heading">
+              <h2 id="home-benefits-title">Vì sao chọn LuxHome?</h2>
+            </div>
+            <div className="home-benefit-list">
+              <div><BadgePercent size={21} aria-hidden="true" /><strong>Giá tốt</strong><span>Ưu đãi trực tiếp</span></div>
+              <div><ShieldCheck size={21} aria-hidden="true" /><strong>Đặt an tâm</strong><span>Thông tin rõ ràng</span></div>
+              <div><Headphones size={21} aria-hidden="true" /><strong>Hỗ trợ</strong><span>Đồng hành 24/7</span></div>
+            </div>
+          </section>
+
         </main>
       )}
 
       {activeTab === 'tour' && (
         <main className="travel-page-shell">
           <TourSection
+            topHeader={appHeader}
             onAddToCart={(item) => handleAddTripItem(item, 'add')}
             onDirectCheckout={(item) => handleAddTripItem(item, 'checkout')}
           />
@@ -894,6 +1173,7 @@ export default function App() {
       {activeTab === 'car' && (
         <main className="travel-page-shell">
           <CarSection
+            topHeader={appHeader}
             onAddToCart={(item) => handleAddTripItem(item, 'add')}
             onDirectCheckout={(item) => handleAddTripItem(item, 'checkout')}
           />
@@ -1019,7 +1299,7 @@ export default function App() {
         </main>
       )}
 
-      {destinationPickerOpen && activeTab === 'hotel' && (
+      {destinationPickerOpen && ['hotel', 'explore'].includes(activeTab) && (
         <AccessibleDialog
           as="section"
           className="destination-picker-overlay"

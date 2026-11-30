@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { fetchBookings, confirmBookingApi, cancelBookingApi } from '../../services/bookingService';
 
+const PAGE_SIZE = 10;
+
 const STATUS_LABEL = {
   Pending: 'Chờ xác nhận',
   Confirmed: 'Đã xác nhận',
@@ -19,195 +21,302 @@ const STATUS_CLASS = {
   NoShow: 'noshow',
 };
 
+const formatCurrency = (value) => new Intl.NumberFormat('vi-VN', {
+  style: 'currency',
+  currency: 'VND',
+}).format(Number(value) || 0);
+
+const formatDate = (value) => {
+  if (!value) return '—';
+  const dateValue = String(value).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) return String(value);
+  const [year, month, day] = dateValue.split('-').map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString('vi-VN');
+};
+
 export default function HotelBookings({ onOpenNewBooking, onOpenInvoice }) {
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [actionLoading, setActionLoading] = useState(null); // bookingId đang thực hiện
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [fromDateInput, setFromDateInput] = useState('');
+  const [toDateInput, setToDateInput] = useState('');
+  const [dateRange, setDateRange] = useState({ from: '', to: '' });
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [actionLoading, setActionLoading] = useState(null);
 
   const loadBookings = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const params = {};
+      const params = { page, limit: PAGE_SIZE };
       if (statusFilter) params.status = statusFilter;
-      const res = await fetchBookings(params);
-      setBookings(res.data || []);
-    } catch (err) {
-      setError(err.response?.data?.message || 'Không thể tải danh sách đặt phòng');
+      if (searchQuery) params.q = searchQuery;
+      if (dateRange.from) params.from = dateRange.from;
+      if (dateRange.to) params.to = dateRange.to;
+      const response = await fetchBookings(params);
+      const results = Array.isArray(response.data) ? response.data : [];
+      const nextTotalPages = Number(response.totalPages) || 0;
+
+      setBookings(results);
+      setTotal(Number(response.total) || 0);
+      setTotalPages(Math.max(1, nextTotalPages));
+      if (nextTotalPages > 0 && page > nextTotalPages) setPage(nextTotalPages);
+    } catch (loadError) {
+      setError(loadError.response?.data?.message || 'Không thể tải danh sách đặt phòng.');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [dateRange, page, searchQuery, statusFilter]);
 
   useEffect(() => {
     loadBookings();
   }, [loadBookings]);
 
+  const applyFilters = (event) => {
+    event.preventDefault();
+    if (fromDateInput && toDateInput && fromDateInput > toDateInput) {
+      setError('Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.');
+      return;
+    }
+    setError('');
+    setSearchQuery(searchInput.trim());
+    setDateRange({ from: fromDateInput, to: toDateInput });
+    setPage(1);
+  };
+
+  const clearFilters = () => {
+    setSearchInput('');
+    setSearchQuery('');
+    setFromDateInput('');
+    setToDateInput('');
+    setDateRange({ from: '', to: '' });
+    setStatusFilter('');
+    setPage(1);
+    setError('');
+  };
+
   const handleConfirm = async (booking) => {
-    if (!window.confirm(`Xác nhận booking ${booking.id}?`)) return;
+    if (!window.confirm(`Xác nhận đặt phòng ${booking.booking_code || booking.id}?`)) return;
     setActionLoading(booking.id);
     try {
       await confirmBookingApi(booking.id);
       await loadBookings();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Không thể xác nhận booking');
+    } catch (actionError) {
+      window.alert(actionError.response?.data?.message || 'Không thể xác nhận đặt phòng.');
     } finally {
       setActionLoading(null);
     }
   };
 
   const handleCancel = async (booking) => {
-    const reason = window.prompt('Lý do huỷ (tùy chọn):');
-    if (reason === null) return; // user nhấn Cancel trên prompt
+    if (Number(booking.paid_amount || 0) > 0) {
+      window.alert('Đặt phòng đã nhận thanh toán. Hệ thống chưa xử lý hoàn tiền nên không thể hủy tại đây.');
+      return;
+    }
+    if (!window.confirm(`Bạn có chắc muốn hủy đặt phòng ${booking.booking_code || booking.id}?`)) return;
+    const reason = window.prompt('Lý do hủy (không bắt buộc):');
+    if (reason === null) return;
+
     setActionLoading(booking.id);
     try {
       await cancelBookingApi(booking.id, reason);
       await loadBookings();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Không thể huỷ booking');
+    } catch (actionError) {
+      window.alert(actionError.response?.data?.message || 'Không thể hủy đặt phòng.');
     } finally {
       setActionLoading(null);
     }
   };
 
-  // Chuẩn hoá field từ API backend (snake_case) sang hiển thị
-  const getCustomerName = (bk) =>
-    bk.booker_name || bk.guest_name || bk.customer?.full_name || bk.customerName || '—';
-  const getPhone = (bk) =>
-    bk.booker_phone || bk.guest_phone || bk.phone || bk.customer?.phone || '—';
-  const getRoomNumber = (bk) =>
-    bk.room?.room_number || bk.roomNumber || '—';
-  const getCheckIn = (bk) =>
-    bk.checkin_date || bk.checkIn || '—';
-  const getCheckOut = (bk) =>
-    bk.checkout_date || bk.checkOut || '—';
-  const getTotal = (bk) =>
-    (bk.room_price_total ?? bk.totalPrice ?? 0).toLocaleString('vi-VN');
-  const getPaymentStatus = (bk) => {
-    const total = Number(bk.room_price_total ?? bk.totalPrice ?? 0);
-    const paid = Number(bk.paid_amount ?? 0);
-    if (paid <= 0) return { label: 'Chưa thanh toán', className: 'pending' };
-    if (total > 0 && paid < total) return { label: 'Thanh toán một phần', className: 'pending' };
+  const getCustomerName = (booking) =>
+    booking.booker_name || booking.guest_name || booking.customer?.full_name || '—';
+  const getPhone = (booking) =>
+    booking.booker_phone || booking.guest_phone || booking.phone || booking.customer?.phone || '—';
+  const getRoomNumber = (booking) =>
+    booking.room?.room_number || booking.roomNumber || '—';
+  const getCheckIn = (booking) =>
+    formatDate(booking.checkin_date || booking.checkIn);
+  const getCheckOut = (booking) =>
+    formatDate(booking.checkout_date || booking.checkOut);
+  const getTotal = (booking) =>
+    formatCurrency(booking.room_price_total ?? booking.totalPrice);
+  const getPaymentStatus = (booking) => {
+    const totalAmount = Number(booking.room_price_total ?? booking.totalPrice ?? 0);
+    const paidAmount = Number(booking.paid_amount ?? 0);
+    if (paidAmount <= 0) return { label: 'Chưa thanh toán', className: 'pending' };
+    if (totalAmount > 0 && paidAmount < totalAmount) return { label: 'Thanh toán một phần', className: 'pending' };
     return { label: 'Đã thanh toán', className: 'completed' };
   };
-  const getDeposit = (bk) =>
-    (bk.deposit ?? 0).toLocaleString('vi-VN');
+
+  const firstResult = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const lastResult = Math.min(page * PAGE_SIZE, total);
 
   return (
     <div className="tab-bookings">
       <div className="page-header flex-between">
         <div>
           <h2>Danh Sách Đặt Phòng</h2>
-          <p>Quản lý toàn bộ thông tin đặt phòng trước và hiện tại</p>
+          <p>Quản lý đặt phòng, thông tin khách và thanh toán</p>
         </div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <select
-            className="form-control"
-            style={{ width: 'auto', minWidth: '160px' }}
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="">Tất cả trạng thái</option>
-            {Object.entries(STATUS_LABEL).map(([val, label]) => (
-              <option key={val} value={val}>{label}</option>
-            ))}
-          </select>
-          <button className="btn btn-outline" onClick={loadBookings} disabled={loading}>
-            ↻ Làm mới
-          </button>
-          <button className="btn btn-gold" onClick={onOpenNewBooking}>
-            + Đặt Phòng Trực Tiếp
-          </button>
-        </div>
+        <button type="button" className="btn btn-gold" onClick={onOpenNewBooking}>
+          + Đặt Phòng Trực Tiếp
+        </button>
       </div>
 
-      {error && <div className="alert alert-danger">{error}</div>}
-      <div style={{ marginBottom: 12, padding: 12, borderRadius: 8, background: '#fff7ed', color: '#9a3412' }}>
-        “Đã xác nhận” là trạng thái đặt phòng, không xác nhận đã nhận tiền. Hãy kiểm tra cột Thanh toán và xác nhận chuyển khoản trong mục Hóa đơn &amp; Báo cáo Tài chính.
+      <form className="booking-filters" onSubmit={applyFilters}>
+        <label className="booking-search-field">
+          <span>Tìm kiếm</span>
+          <input
+            type="search"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="Tên, số điện thoại hoặc mã đặt"
+          />
+        </label>
+        <label>
+          <span>Trạng thái</span>
+          <select
+            value={statusFilter}
+            onChange={(event) => {
+              setStatusFilter(event.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">Tất cả trạng thái</option>
+            {Object.entries(STATUS_LABEL).map(([value, label]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          <span>Nhận phòng từ</span>
+          <input type="date" value={fromDateInput} onChange={(event) => setFromDateInput(event.target.value)} />
+        </label>
+        <label>
+          <span>Đến ngày</span>
+          <input type="date" value={toDateInput} onChange={(event) => setToDateInput(event.target.value)} />
+        </label>
+        <div className="booking-filter-actions">
+          <button type="submit" className="btn btn-primary">Lọc</button>
+          <button type="button" className="btn btn-outline" onClick={clearFilters}>Xóa lọc</button>
+          <button type="button" className="btn btn-outline" onClick={loadBookings} disabled={loading}>
+            Làm mới
+          </button>
+        </div>
+      </form>
+
+      {error && <div className="alert alert-danger" role="alert">{error}</div>}
+      <div className="booking-payment-note">
+        Hủy đặt phòng đã nhận tiền cần hoàn tiền trước. Hãy kiểm tra hóa đơn và thanh toán trước khi thao tác.
       </div>
 
       <div className="panel">
         {loading ? (
           <div className="text-center" style={{ padding: '40px', color: 'var(--text-muted)' }}>
-            <span>⏳ Đang tải dữ liệu...</span>
+            Đang tải dữ liệu...
           </div>
         ) : bookings.length === 0 ? (
           <div className="text-center" style={{ padding: '40px', color: 'var(--text-muted)' }}>
-            Không có đặt phòng nào{statusFilter ? ` với trạng thái "${STATUS_LABEL[statusFilter]}"` : ''}.
+            Không có đặt phòng phù hợp với bộ lọc.
           </div>
         ) : (
-          <table className="custom-table">
-            <thead>
-              <tr>
-                <th>Mã Đặt</th>
-                <th>Khách Hàng</th>
-                <th>Số Điện Thoại</th>
-                <th>Phòng</th>
-                <th>Ngày Nhận</th>
-                <th>Ngày Trả</th>
-                <th>Tổng Tiền</th>
-                <th>Thanh Toán</th>
-                <th>Trạng Thái</th>
-                <th>Thao Tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {bookings.map((bk) => {
-                const busy = actionLoading === bk.id;
-                const paymentStatus = getPaymentStatus(bk);
-                return (
-                  <tr key={bk.id}>
-                    <td><strong>{bk.id}</strong></td>
-                    <td>{getCustomerName(bk)}</td>
-                    <td>{getPhone(bk)}</td>
-                    <td><span className="room-pill">P.{getRoomNumber(bk)}</span></td>
-                    <td>{getCheckIn(bk)}</td>
-                    <td>{getCheckOut(bk)}</td>
-                    <td>{getTotal(bk)} đ</td>
-                    <td>
-                      <span className={`status-badge ${paymentStatus.className}`}>
-                        {paymentStatus.label}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`status-badge ${STATUS_CLASS[bk.status] || ''}`}>
-                        {STATUS_LABEL[bk.status] || bk.status}
-                      </span>
-                    </td>
-                    <td style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                      {bk.status === 'Pending' && (
+          <div className="booking-table-scroll">
+            <table className="custom-table">
+              <thead>
+                <tr>
+                  <th>Mã Đặt</th>
+                  <th>Khách Hàng</th>
+                  <th>Số Điện Thoại</th>
+                  <th>Phòng</th>
+                  <th>Ngày Nhận</th>
+                  <th>Ngày Trả</th>
+                  <th>Tổng Tiền</th>
+                  <th>Thanh Toán</th>
+                  <th>Trạng Thái</th>
+                  <th>Thao Tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bookings.map((booking) => {
+                  const busy = actionLoading === booking.id;
+                  const paymentStatus = getPaymentStatus(booking);
+                  const hasPayment = Number(booking.paid_amount || 0) > 0;
+                  const canCancel = ['Pending', 'Confirmed'].includes(booking.status);
+
+                  return (
+                    <tr key={booking.id}>
+                      <td><strong>{booking.booking_code || booking.id}</strong></td>
+                      <td>{getCustomerName(booking)}</td>
+                      <td>{getPhone(booking)}</td>
+                      <td><span className="room-pill">P.{getRoomNumber(booking)}</span></td>
+                      <td>{getCheckIn(booking)}</td>
+                      <td>{getCheckOut(booking)}</td>
+                      <td>{getTotal(booking)}</td>
+                      <td>
+                        <span className={`status-badge ${paymentStatus.className}`}>
+                          {paymentStatus.label}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`status-badge ${STATUS_CLASS[booking.status] || ''}`}>
+                          {STATUS_LABEL[booking.status] || booking.status}
+                        </span>
+                      </td>
+                      <td className="booking-actions-cell">
+                        {booking.status === 'Pending' && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={busy}
+                            onClick={() => handleConfirm(booking)}
+                          >
+                            {busy ? '...' : 'Xác nhận'}
+                          </button>
+                        )}
+                        {canCancel && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled={busy || hasPayment}
+                            title={hasPayment ? 'Đã nhận thanh toán; cần hoàn tiền trước khi hủy.' : undefined}
+                            onClick={() => handleCancel(booking)}
+                          >
+                            {busy ? '...' : 'Huỷ'}
+                          </button>
+                        )}
                         <button
-                          className="btn btn-sm btn-primary"
-                          disabled={busy}
-                          onClick={() => handleConfirm(bk)}
+                          type="button"
+                          className="btn btn-sm btn-outline"
+                          onClick={() => onOpenInvoice(booking)}
                         >
-                          {busy ? '...' : 'Xác nhận'}
+                          Hóa đơn
                         </button>
-                      )}
-                      {['Pending', 'Confirmed'].includes(bk.status) && (
-                        <button
-                          className="btn btn-sm btn-danger"
-                          disabled={busy}
-                          onClick={() => handleCancel(bk)}
-                        >
-                          {busy ? '...' : 'Huỷ'}
-                        </button>
-                      )}
-                      <button
-                        className="btn btn-sm btn-outline"
-                        onClick={() => onOpenInvoice(bk)}
-                      >
-                        In Hóa Đơn
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
+
+        <div className="booking-pagination">
+          <span>{firstResult}–{lastResult} / {total} đặt phòng</span>
+          <div>
+            <button type="button" className="btn btn-outline" onClick={() => setPage((current) => current - 1)} disabled={loading || page <= 1}>
+              Trước
+            </button>
+            <span>Trang {page} / {totalPages}</span>
+            <button type="button" className="btn btn-outline" onClick={() => setPage((current) => current + 1)} disabled={loading || page >= totalPages}>
+              Sau
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

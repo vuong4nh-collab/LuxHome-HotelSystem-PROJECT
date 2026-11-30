@@ -3,7 +3,7 @@
  * test/booking-idor.test.js
  * AUD-015: Insecure Direct Object Reference — GET /api/bookings/:id & DELETE /api/bookings/:id
  * Ensures a Customer can only view/cancel their OWN booking.
- * Staff (Admin/Manager/Receptionist) can access any booking.
+ * Staff (Admin/Receptionist) can access any booking.
  */
 
 const test = require('node:test');
@@ -216,5 +216,34 @@ test('cancelBooking: cannot cancel a booking that is already Cancelled (400)', a
   } finally {
     Booking.findByPk = originals.findByPk;
     Customer.findOne = originals.findOne;
+  }
+});
+
+test('cancelBooking: paid booking requires refund before cancellation (409)', async () => {
+  const originalFindByPk = Booking.findByPk;
+  const booking = {
+    id: 58,
+    customer_id: 20,
+    status: 'Confirmed',
+    paid_amount: 500000,
+    room: null,
+    update: async () => {
+      throw new Error('Paid booking must not be updated');
+    },
+  };
+  Booking.findByPk = async () => booking;
+
+  try {
+    let caughtError;
+    await cancelBooking(
+      { params: { id: '58' }, user: staffUser, body: {} },
+      makeRes(),
+      (err) => { caughtError = err; }
+    );
+    assert.ok(caughtError);
+    assert.equal(caughtError.statusCode, 409);
+    assert.equal(caughtError.code, 'REFUND_REQUIRED');
+  } finally {
+    Booking.findByPk = originalFindByPk;
   }
 });

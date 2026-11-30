@@ -2,6 +2,9 @@ import React, { useState, useEffect } from 'react';
 import api from './api';
 import DefaultLayout from './layout/DefaultLayout';
 
+const STAFF_ROLES = new Set(['Admin', 'Receptionist']);
+const STAFF_ACCESS_MESSAGE = 'Tài khoản này không có quyền truy cập hệ thống nhân viên.';
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
@@ -9,6 +12,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    let active = true;
     localStorage.removeItem('luxstay_token');
     localStorage.removeItem('hotel_token');
     // If previous 401 redirect left '/login' in URL, clean it up without reload
@@ -19,23 +23,33 @@ export default function App() {
     const handleUnauthorized = () => {
       localStorage.removeItem('luxstay_user');
       localStorage.removeItem('hotel_user');
-      setUser(null);
+      if (active) setUser(null);
     };
 
     window.addEventListener('auth:unauthorized', handleUnauthorized);
     api.get('/auth/me').then(({ data }) => {
       const currentUser = data?.data;
-      if (currentUser) {
-        localStorage.setItem('luxstay_user', JSON.stringify(currentUser));
-        localStorage.setItem('hotel_user', JSON.stringify(currentUser));
-        setUser(currentUser);
-      } else {
+      if (!currentUser) {
         handleUnauthorized();
+        return;
       }
+
+      if (!STAFF_ROLES.has(currentUser.role)) {
+        handleUnauthorized();
+        if (active) setLoginError(STAFF_ACCESS_MESSAGE);
+        return;
+      }
+
+      localStorage.setItem('luxstay_user', JSON.stringify(currentUser));
+      localStorage.setItem('hotel_user', JSON.stringify(currentUser));
+      if (active) setUser(currentUser);
     }).catch((error) => {
       if (error.response?.status === 401) handleUnauthorized();
     });
-    return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    return () => {
+      active = false;
+      window.removeEventListener('auth:unauthorized', handleUnauthorized);
+    };
   }, []);
 
   // Global State for Hotel Operation Modules
@@ -75,6 +89,10 @@ export default function App() {
       });
       const userData = res.data?.data?.user;
       if (!userData) throw new Error('Phản hồi xác thực không hợp lệ.');
+      if (!STAFF_ROLES.has(userData.role)) {
+        setLoginError(STAFF_ACCESS_MESSAGE);
+        return;
+      }
       localStorage.setItem('luxstay_user', JSON.stringify(userData));
       localStorage.setItem('hotel_user', JSON.stringify(userData));
       setUser(userData);
@@ -100,14 +118,20 @@ export default function App() {
 
   // Tạo booking nhanh tại quầy lễ tân (walk-in) — vẫn dùng API
   const handleCreateBooking = async (newBookingData) => {
-    try {
-      await import('./services/bookingService').then(({ createBooking }) =>
-        createBooking(newBookingData)
-      );
-    } catch (err) {
-      // fallback: chỉ log lỗi, không crash
-      console.error('Walk-in booking failed:', err);
-    }
+    const { createBooking } = await import('./services/bookingService');
+    return createBooking({
+      room_id: Number(newBookingData.roomId),
+      checkin_date: newBookingData.checkIn,
+      checkout_date: newBookingData.checkOut,
+      num_guests: 1,
+      guest_name: newBookingData.customerName.trim(),
+      guest_email: newBookingData.email.trim(),
+      guest_phone: newBookingData.phone.trim(),
+      booker_name: newBookingData.customerName.trim(),
+      booker_email: newBookingData.email.trim(),
+      booker_phone: newBookingData.phone.trim(),
+      special_requests: newBookingData.note.trim() || undefined,
+    });
   };
 
   const updateRoomStatus = (roomId, newStatus) => {
@@ -128,8 +152,8 @@ export default function App() {
         <div className="login-card">
           <div className="login-header">
             <div className="login-logo">
-              <span className="logo-icon">👑</span>
-              <span className="logo-text">CoreUI Admin</span>
+              <img className="logo-icon" src="/icons/icon-192.png" alt="" />
+              <span className="logo-text">LuxHome</span>
             </div>
             <h2>Đăng Nhập Quản Trị Hệ Thống</h2>
             <p>Bảng điều khiển quản lý và theo dõi khách sạn</p>
@@ -168,7 +192,7 @@ export default function App() {
           </form>
 
           <div className="login-footer">
-            <p>Đăng nhập bằng email và mật khẩu tài khoản nhân viên được cấp.</p>
+            <p>Đăng nhập bằng tài khoản Admin hoặc Receptionist được cấp.</p>
           </div>
         </div>
       </div>

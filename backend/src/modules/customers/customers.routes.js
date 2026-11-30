@@ -8,11 +8,11 @@ router.use(authenticate);
 router.get('/me', ctrl.getMyProfile);
 router.put('/me', ctrl.updateMyProfile);
 
-router.get('/', authorize('Admin','Manager','Receptionist'), ctrl.getAllCustomers);
+router.get('/', authorize('Admin','Receptionist'), ctrl.getAllCustomers);
 router.get('/:id', ctrl.getCustomerById);
 router.get('/:id/bookings', ctrl.getCustomerBookings);
-router.post('/', authorize('Admin','Manager','Receptionist'), ctrl.createCustomer);
+router.post('/', authorize('Admin','Receptionist'), ctrl.createCustomer);
 router.put('/:id', ctrl.updateCustomer);
-router.delete('/:id', authorize('Admin','Manager'), ctrl.deleteCustomer);
+router.delete('/:id', authorize('Admin'), ctrl.deleteCustomer);
 
 module.exports = router;

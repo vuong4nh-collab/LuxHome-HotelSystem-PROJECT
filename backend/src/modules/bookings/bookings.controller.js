@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { Op } = require('sequelize');
+const { Op, literal } = require('sequelize');
 const {
   sequelize,
   Booking,
@@ -14,6 +14,7 @@ const {
   CheckoutIdempotency,
 } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const { isStaffUser } = require('../../middlewares/auth');
 const { generateBookingCode, hashQrToken, generateQrToken } = require('../../utils/bookingCode');
 const emailService = require('../../services/email.service');
 
@@ -44,6 +45,12 @@ const safeModelCreate = async (Model, payload, options = {}) => {
   }
 };
 
+const isValidDateOnly = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+};
+
 const normalizeLookupPayload = (reqBody = {}) => {
   const clean = { ...reqBody };
   if (typeof clean.guestName === 'string') clean.guestName = clean.guestName.trim();
@@ -64,24 +71,60 @@ const logAudit = async (actorId, action, entity, entityId, detail = {}) => {
 // GET /api/bookings
 const getAllBookings = async (req, res, next) => {
   try {
-    const { status, customer_id, room_id, page = 1, limit = 20, from, to } = req.query;
+    const { status, customer_id, room_id, page = 1, limit = 20, from, to, q = '' } = req.query;
+    const pageNumber = Number.parseInt(page, 10);
+    const pageSize = Number.parseInt(limit, 10);
+    const search = String(q).trim();
+    if (!Number.isInteger(pageNumber) || pageNumber < 1
+      || !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      throw createError('page and limit must be positive integers; limit cannot exceed 100', 400);
+    }
+    if (search.length > 100) throw createError('Search query is too long', 400);
+    if ((from && !isValidDateOnly(String(from))) || (to && !isValidDateOnly(String(to)))) {
+      throw createError('from and to must be valid dates in YYYY-MM-DD format', 400);
+    }
+    if (from && to && from > to) throw createError('from must be on or before to', 400);
+
     const where = {};
     if (status) where.status = status;
     if (customer_id) where.customer_id = customer_id;
     if (room_id) where.room_id = room_id;
-    if (from && to) where.checkin_date = { [Op.between]: [from, to] };
+    if (from || to) {
+      where.checkin_date = {
+        ...(from ? { [Op.gte]: from } : {}),
+        ...(to ? { [Op.lte]: to } : {}),
+      };
+    }
+    if (search) {
+      const like = { [Op.like]: `%${search}%` };
+      where[Op.or] = [
+        { booking_code: like },
+        { booker_name: like },
+        { booker_phone: like },
+        { guest_name: like },
+        { guest_phone: like },
+        { '$customer.full_name$': like },
+        { '$customer.phone$': like },
+        ...( /^\d+$/.test(search) ? [{ id: Number(search) }] : []),
+      ];
+    }
 
-    const offset = (parseInt(page) - 1) * parseInt(limit);
+    const offset = (pageNumber - 1) * pageSize;
     const { count, rows } = await Booking.findAndCountAll({
       where,
       include: [
         { model: Customer, as: 'customer', attributes: ['id','full_name','email','phone'] },
         { model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] },
       ],
-      order: [['booking_date', 'DESC']],
-      limit: parseInt(limit), offset,
+      order: [
+        [literal('CASE WHEN checkin_date >= CURDATE() THEN 0 ELSE 1 END'), 'ASC'],
+        [literal('CASE WHEN checkin_date >= CURDATE() THEN checkin_date END'), 'ASC'],
+        [literal('CASE WHEN checkin_date < CURDATE() THEN checkin_date END'), 'DESC'],
+        ['booking_date', 'DESC'],
+      ],
+      limit: pageSize, offset,
     });
-    res.json({ success: true, data: rows, total: count, page: parseInt(page), totalPages: Math.ceil(count / limit) });
+    res.json({ success: true, data: rows, total: count, page: pageNumber, totalPages: Math.ceil(count / pageSize) });
   } catch (err) { next(err); }
 };
 
@@ -97,8 +140,8 @@ const getBookingById = async (req, res, next) => {
     });
     if (!booking) throw createError('Booking not found', 404);
 
-    // AUD-008: Chống IDOR — Khách hàng chỉ được xem booking của chính mình
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    // AUD-008: Chống IDOR — Khách hàng chỉ được xem/hủy booking của chính mình
+    const isStaff = isStaffUser(req.user);
     if (!isStaff) {
       const cust = await Customer.findOne({ where: { user_id: req.user.id } });
       if (!cust || booking.customer_id !== cust.id) {
@@ -190,6 +233,14 @@ const createBooking = async (req, res, next) => {
     const normalizedBookerName = String(booker_name || req.user?.full_name || normalizedGuestName).trim();
     const normalizedBookerEmail = String(booker_email || req.user?.email || normalizedGuestEmail).trim().toLowerCase();
     const normalizedBookerPhone = String(booker_phone || guest_phone || req.user?.phone || '').trim();
+
+    if (isStaffUser(req.user) && !/^0\d{9}$/.test(normalizedBookerPhone)) {
+      throw createError(
+        'Số điện thoại phải gồm 10 chữ số và bắt đầu bằng 0',
+        400,
+        'INVALID_PHONE'
+      );
+    }
 
     let targetCustomerId = customer_id;
     if (!targetCustomerId) {
@@ -449,7 +500,7 @@ const cancelBooking = async (req, res, next) => {
     if (!booking) throw createError('Booking not found', 404);
 
     // AUD-008: Chống IDOR — Khách hàng chỉ được hủy booking của chính mình
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
     if (!isStaff) {
       const cust = await Customer.findOne({ where: { user_id: req.user.id } });
       if (!cust || booking.customer_id !== cust.id) {
@@ -459,6 +510,13 @@ const cancelBooking = async (req, res, next) => {
 
     if (['CheckedIn','CheckedOut','Cancelled'].includes(booking.status)) {
       throw createError('Cannot cancel this booking', 400);
+    }
+    if (Number(booking.paid_amount || 0) > 0) {
+      throw createError(
+        'Đặt phòng đã nhận thanh toán. Hãy xử lý hoàn tiền trước khi hủy.',
+        409,
+        'REFUND_REQUIRED'
+      );
     }
 
     await booking.update({ status: 'Cancelled', cancellation_reason });

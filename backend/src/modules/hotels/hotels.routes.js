@@ -12,7 +12,7 @@ router.get('/branches', ctrl.getBranches);
 
 router.use(authenticate);
 router.post('/chains', authorize('Admin'), ctrl.createChain);
-router.post('/hotels', authorize('Admin', 'Manager'), ctrl.createHotel);
-router.post('/branches', authorize('Admin', 'Manager'), ctrl.createBranch);
+router.post('/hotels', authorize('Admin'), ctrl.createHotel);
+router.post('/branches', authorize('Admin'), ctrl.createBranch);
 
 module.exports = router;

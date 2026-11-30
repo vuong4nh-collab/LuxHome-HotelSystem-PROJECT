@@ -316,7 +316,8 @@ export default function HotelInvoices() {
             ) : detailModal && (
               <div className="modal-body">
                 <div className="invoice-header text-center">
-                  <h2>👑 LuxStay Hotel & Resorts</h2>
+                  <img src="/icons/icon-192.png" alt="LuxHome" width="48" height="48" />
+                  <h2>LuxHome Hotel &amp; Resorts</h2>
                   <p>123 Trần Phú, Quận 1, TP. Hồ Chí Minh | Hotline: 1900 8888</p>
                   <hr className="divider" />
                   <h3>HÓA ĐƠN GIAO DỊCH</h3>

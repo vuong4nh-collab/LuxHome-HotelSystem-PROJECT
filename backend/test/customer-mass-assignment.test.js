@@ -60,7 +60,7 @@ test('updateCustomer: Customer role cannot set loyalty_points (field is silently
 });
 
 // ─── Staff can update loyalty_points ───────────────────────────────────────
-test('updateCustomer: Staff (Manager) is allowed to update loyalty_points', async () => {
+test('updateCustomer: Receptionist is allowed to update loyalty_points', async () => {
   const originals = { findByPk: Customer.findByPk };
 
   const updatedFields = {};
@@ -76,7 +76,7 @@ test('updateCustomer: Staff (Manager) is allowed to update loyalty_points', asyn
     await updateCustomer(
       {
         params: { id: '42' },
-        user: { id: 1, role: { name: 'Manager' } },
+        user: { id: 1, role: { name: 'Receptionist' } },
         body: {
           full_name: 'Nguyen Van B',
           loyalty_points: 500,
@@ -87,7 +87,7 @@ test('updateCustomer: Staff (Manager) is allowed to update loyalty_points', asyn
     );
 
     assert.equal(res._body.success, true);
-    assert.equal(updatedFields.loyalty_points, 500, 'Staff should be allowed to update loyalty_points');
+    assert.equal(updatedFields.loyalty_points, 500, 'Receptionist should be allowed to update loyalty_points');
   } finally {
     Customer.findByPk = originals.findByPk;
   }

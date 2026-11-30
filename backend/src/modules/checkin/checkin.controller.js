@@ -1,5 +1,6 @@
 const { Booking, Room, RoomType, Customer, Invoice, Notification } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const { isStaffUser } = require('../../middlewares/auth');
 const { v4: uuidv4 } = require('uuid');
 
 // POST /api/checkin/:bookingId
@@ -104,7 +105,7 @@ const checkOut = async (req, res, next) => {
     const scheduledCheckout = new Date(`${checkoutDateStr}T12:00:00+07:00`);
     const extraHours = Math.max(0, Math.ceil((now.getTime() - scheduledCheckout.getTime()) / (1000 * 60 * 60)));
 
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
     const sanitizedExtraFee = isStaff ? Math.max(0, parseFloat(extra_fee) || 0) : (extraHours > 0 ? extraHours * 50000 : 0);
 
     await booking.update({

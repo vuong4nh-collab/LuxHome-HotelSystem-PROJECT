@@ -8,6 +8,7 @@ const sequelize = new Sequelize(
     host: process.env.DB_HOST || 'localhost',
     port: parseInt(process.env.DB_PORT) || 3306,
     dialect: 'mysql',
+    dialectOptions: { charset: 'utf8mb4' },
     logging: process.env.NODE_ENV === 'development' ? console.log : false,
     pool: {
       max: 10,
@@ -16,6 +17,8 @@ const sequelize = new Sequelize(
       idle: 10000,
     },
     define: {
+      charset: 'utf8mb4',
+      collate: 'utf8mb4_unicode_ci',
       underscored: true,      // use snake_case for DB columns
       timestamps: true,
       createdAt: 'created_at',

@@ -1,12 +1,17 @@
-const CACHE_NAME = 'luxstay-pwa-v7';
+const CACHE_NAME = 'luxstay-pwa-v8';
 const CACHE_PREFIX = 'luxstay-pwa-';
 const APP_SHELL_URLS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icons/luxhome-192.png',
-  '/icons/luxhome-512.png',
-  '/icons/luxhome-maskable-512.png',
+  '/favicon.svg',
+  '/favicon.ico',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+  '/icons/favicon-16.png',
+  '/icons/favicon-32.png',
+  '/icons/favicon-48.png',
   '/icons/apple-touch-icon.png',
 ];
 

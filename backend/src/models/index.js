@@ -79,7 +79,7 @@ const HotelBranch = sequelize.define('HotelBranch', {
 // ── Role ──────────────────────────────────────────────────────
 const Role = sequelize.define('Role', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  name: { type: DataTypes.ENUM('Admin','Manager','Receptionist','Staff','Customer'), allowNull: false, unique: true },
+  name: { type: DataTypes.ENUM('Admin','Receptionist','Customer'), allowNull: false, unique: true },
   description: DataTypes.STRING(255),
 }, { tableName: 'roles', updatedAt: false });
 

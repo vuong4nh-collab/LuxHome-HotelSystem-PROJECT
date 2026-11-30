@@ -23,7 +23,7 @@ const DURATION_TYPES = [
   { id: 'multi', label: '2+ ngày' },
 ];
 
-export default function TourSection({ onAddToCart, onDirectCheckout }) {
+export default function TourSection({ onAddToCart, onDirectCheckout, topHeader = null }) {
   const [tours, setTours] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -129,45 +129,48 @@ export default function TourSection({ onAddToCart, onDirectCheckout }) {
 
   return (
     <div className="tour-section-container">
-      {/* Hero Banner */}
-      <div className="travel-hero-banner tour-theme">
-        <div className="travel-hero-content">
-          <span className="hero-pill-badge">
-            <Sparkles size={13} /> Trải Nghiệm Đẳng Cấp
-          </span>
-          <h2>Tour Du Lịch &amp; Trải Nghiệm Bản Địa</h2>
-          <p>Lặn biển san hô, khám phá đảo ngọc, cáp treo kỷ lục và di sản văn hóa</p>
-        </div>
-
-        {/* Search Bar */}
-        <form onSubmit={handleSearchSubmit} className="travel-search-bar">
-          <div className="search-input-wrap">
-            <Search size={17} className="search-icon" aria-hidden="true" />
-            <input
-              type="text"
-              placeholder="Tìm tour: 4 đảo, Bà Nà Hills, Vinpearl Safari..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Tìm kiếm tour"
-            />
+      {/* Khối đầu trang gộp Header + Hero thành một gradient liền mạch */}
+      <div className="pwa-top-area tour-theme">
+        {topHeader}
+        <div className="travel-hero-banner tour-theme">
+          <div className="travel-hero-content">
+            <span className="hero-pill-badge">
+              <Sparkles size={13} /> Trải Nghiệm Đẳng Cấp
+            </span>
+            <h2>Tour Du Lịch &amp; Trải Nghiệm Bản Địa</h2>
+            <p>Lặn biển san hô, khám phá đảo ngọc, cáp treo kỷ lục và di sản văn hóa</p>
           </div>
-          <button type="submit" className="travel-search-btn">Tìm</button>
-        </form>
 
-        {/* City Filter Pills */}
-        <div className="destination-pills-row" role="group" aria-label="Lọc theo điểm đến">
-          {CITIES.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className={`dest-pill ${selectedCity === c.id ? 'active' : ''}`}
-              onClick={() => setSelectedCity(c.id)}
-              aria-pressed={selectedCity === c.id}
-            >
-              <span aria-hidden="true">{c.emoji}</span>
-              <span>{c.name}</span>
-            </button>
-          ))}
+          {/* Search Bar */}
+          <form onSubmit={handleSearchSubmit} className="travel-search-bar">
+            <div className="search-input-wrap">
+              <Search size={17} className="search-icon" aria-hidden="true" />
+              <input
+                type="text"
+                placeholder="Tìm tour: 4 đảo, Bà Nà Hills, Vinpearl Safari..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Tìm kiếm tour"
+              />
+            </div>
+            <button type="submit" className="travel-search-btn">Tìm</button>
+          </form>
+
+          {/* City Filter Pills */}
+          <div className="destination-pills-row" role="group" aria-label="Lọc theo điểm đến">
+            {CITIES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={`dest-pill ${selectedCity === c.id ? 'active' : ''}`}
+                onClick={() => setSelectedCity(c.id)}
+                aria-pressed={selectedCity === c.id}
+              >
+                <span aria-hidden="true">{c.emoji}</span>
+                <span>{c.name}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

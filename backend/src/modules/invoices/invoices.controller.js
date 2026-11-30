@@ -1,5 +1,6 @@
 const { Invoice, InvoiceItem, Payment, Booking, Customer, Notification } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const { isStaffUser } = require('../../middlewares/auth');
 
 // GET /api/invoices
 const getAllInvoices = async (req, res, next) => {
@@ -32,7 +33,7 @@ const getInvoiceById = async (req, res, next) => {
     if (!invoice) throw createError('Invoice not found', 404);
 
     // AUD-008: Chống IDOR — Khách hàng chỉ xem hóa đơn của chính mình
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
     if (!isStaff) {
       const cust = await Customer.findOne({ where: { user_id: req.user.id } });
       if (!cust || invoice.customer_id !== cust.id) {
@@ -57,7 +58,7 @@ const getInvoiceByBooking = async (req, res, next) => {
     if (!invoice) throw createError('Invoice not found for this booking', 404);
 
     // AUD-008: Chống IDOR — Khách hàng chỉ xem hóa đơn của chính mình
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
     if (!isStaff) {
       const cust = await Customer.findOne({ where: { user_id: req.user.id } });
       if (!cust || invoice.customer_id !== cust.id) {
@@ -118,7 +119,7 @@ const getInvoicePrintData = async (req, res, next) => {
     if (!invoice) throw createError('Invoice not found', 404);
 
     // AUD-008: Chống IDOR
-    const isStaff = req.user && ['Admin', 'Manager', 'Receptionist'].includes(req.user.role?.name);
+    const isStaff = isStaffUser(req.user);
     if (!isStaff) {
       const cust = await Customer.findOne({ where: { user_id: req.user.id } });
       if (!cust || invoice.customer_id !== cust.id) {

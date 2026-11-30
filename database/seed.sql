@@ -3,6 +3,7 @@
 -- Demo data for development & testing
 -- ============================================================
 
+SET NAMES utf8mb4;
 USE hotel_management;
 
 -- ── Hotel Chain Seed ───────────────────────────────────────
@@ -22,9 +23,7 @@ INSERT INTO hotel_branches (hotel_id, name, code, city, region, country, address
 -- ── Roles ──────────────────────────────────────────────────
 INSERT INTO roles (name, description) VALUES
 ('Admin', 'Quản trị viên hệ thống toàn quyền'),
-('Manager', 'Quản lý khách sạn, xem báo cáo toàn diện'),
-('Receptionist', 'Lễ tân, quản lý đặt phòng và check-in/out'),
-('Staff', 'Nhân viên xử lý dịch vụ, tình trạng phòng, vệ sinh và bảo trì'),
+('Receptionist', 'Lễ tân, quản lý đặt phòng, check-in/out và vận hành quầy'),
 ('Customer', 'Khách hàng sử dụng ứng dụng đặt phòng');
 
 -- ── Users ──────────────────────────────────────────────────
@@ -33,11 +32,11 @@ INSERT INTO roles (name, description) VALUES
 INSERT INTO users (role_id, hotel_branch_id, full_name, email, phone, password_hash, is_active) VALUES
 (1, NULL, 'Admin System',      'admin@hotel.com',           '0901000001', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
 (1, NULL, 'Admin chuỗi',       'chainadmin@luxstay.vn',     '0902000001', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
-(2, NULL, 'Manager khu vực',   'area.manager@luxstay.vn',   '0902000002', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
-(2, 1,    'Nguyễn Văn Quản',   'manager@hotel.com',         '0901000002', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
-(3, 1,    'Trần Thị Lễ Tân',   'receptionist@hotel.com',    '0901000003', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
-(4, 1,    'Lê Văn Dọn',        'housekeeping@hotel.com',    '0901000004', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
-(5, NULL, 'Phạm Thị Khách',    'customer@hotel.com',        '0901000005', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE);
+(1, NULL, 'Admin khu vực',     'area.manager@luxstay.vn',   '0902000002', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
+(1, 1,    'Admin chi nhánh',   'manager@hotel.com',         '0901000002', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
+(2, 1,    'Trần Thị Lễ Tân',   'receptionist@hotel.com',    '0901000003', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
+(2, 1,    'Lê Văn Dọn',        'housekeeping@hotel.com',    '0901000004', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE),
+(3, NULL, 'Phạm Thị Khách',    'customer@hotel.com',        '0901000005', '$2a$12$4G9O7buMWKlfCppYDwCrJ.HpC/3S/A.8DCj3mVQrQL2Nm6k6cb4S6', TRUE);
 -- NOTE: All 7 accounts above use password: Password@123
 
 -- ── Room Types ──────────────────────────────────────────────

@@ -17,6 +17,6 @@ router.post('/:id/cancel', ordersController.cancelOrder);
 
 // AUD-003: /pay chỉ dành cho staff xác nhận thanh toán thủ công (Cash/POS tại quầy).
 // Thanh toán online (QR/MoMo/VNPay) phải đi qua webhook từ cổng thanh toán thực.
-router.post('/:id/pay', authenticate, authorize('Admin', 'Manager', 'Receptionist'), ordersController.payOrder);
+router.post('/:id/pay', authenticate, authorize('Admin', 'Receptionist'), ordersController.payOrder);
 
 module.exports = router;

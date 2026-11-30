@@ -15,16 +15,16 @@ router.post('/', optionalAuth, ctrl.createBooking);
 router.post('/resend-confirmation', resendConfirmationLimiter, ctrl.resendBookingConfirmation);
 
 // Staff booking lookup / arrivals
-router.post('/lookup', authenticate, authorize('Admin','Manager','Receptionist'), ctrl.lookupBooking);
-router.get('/arrivals', authenticate, authorize('Admin','Manager','Receptionist'), ctrl.getArrivals);
+router.post('/lookup', authenticate, authorize('Admin','Receptionist'), ctrl.lookupBooking);
+router.get('/arrivals', authenticate, authorize('Admin','Receptionist'), ctrl.getArrivals);
 
 // Protected routes: Yêu cầu đăng nhập
 router.use(authenticate);
 
 router.get('/my', ctrl.getMyBookings);  // Must be before /:id
-router.get('/', authorize('Admin','Manager','Receptionist'), ctrl.getAllBookings);
+router.get('/', authorize('Admin','Receptionist'), ctrl.getAllBookings);
 router.get('/:id', ctrl.getBookingById);
-router.put('/:id/confirm', authorize('Admin','Manager','Receptionist'), ctrl.confirmBooking);
+router.put('/:id/confirm', authorize('Admin','Receptionist'), ctrl.confirmBooking);
 router.put('/:id/cancel', ctrl.cancelBooking);
 
 module.exports = router;

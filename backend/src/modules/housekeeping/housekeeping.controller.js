@@ -14,10 +14,7 @@ const getAllTasks = async (req, res, next) => {
     const where = {};
     if (status) where.status = status;
 
-    // Staff only see their own tasks
-    if (req.user.role.name === 'Staff') {
-      where.assigned_to = req.user.id;
-    } else if (assigned_to) {
+    if (assigned_to) {
       where.assigned_to = assigned_to;
     }
 
