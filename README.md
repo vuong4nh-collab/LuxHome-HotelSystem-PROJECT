@@ -91,12 +91,14 @@ mysql -u root -p hotel_management < database/migrations/010_booking_checkin_mvp.
 mysql -u root -p hotel_management < database/migrations/011_payment_qr_order_support.sql
 mysql -u root -p hotel_management < database/migrations/012_payment_provider_fields.sql
 mysql -u root -p hotel_management < database/migrations/013_consolidate_three_roles.sql
+mysql -u root -p hotel_management < database/migrations/014_partner_tour_car_requests.sql
+mysql -u root -p hotel_management < database/migrations/015_checkin_checkout_flow.sql
 
 # 2. Chạy Backend API (Cửa sổ Terminal 1)
 cd backend
 npm install   # 👈 Bổ sung lệnh này
 cp .env.example .env
-# Đặt JWT_SECRET và PAYMENT_WEBHOOK_SECRET riêng cho môi trường triển khai.
+# Đặt JWT_SECRET, PAYMENT_WEBHOOK_SECRET và ID_ENC_KEY riêng cho môi trường triển khai.
 npm run dev
 
 # 3. Chạy Staff Web (Cửa sổ Terminal 2)

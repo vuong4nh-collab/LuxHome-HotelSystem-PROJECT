@@ -1,164 +1,151 @@
-const { Booking, Room, RoomType, Customer, Invoice, Notification } = require('../../models');
+const {
+  sequelize,
+  Booking,
+  Room,
+  Customer,
+  Invoice,
+  Notification,
+  HousekeepingTask,
+  AuditLog,
+} = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
-const { isStaffUser } = require('../../middlewares/auth');
-const { v4: uuidv4 } = require('uuid');
+const emailService = require('../../services/email.service');
 
-// POST /api/checkin/:bookingId
-const checkIn = async (req, res, next) => {
-  try {
-    const booking = await Booking.findByPk(req.params.bookingId, {
-      include: [
-        { model: Room, as: 'room' },
-        { model: Customer, as: 'customer' },
-      ],
-    });
-    if (!booking) throw createError('Booking not found', 404);
-    const hotelBranchId = booking.hotel_branch_id || booking.room?.hotel_branch_id;
-    if (!hotelBranchId) throw createError('Booking is not assigned to a hotel branch', 422);
-    if (req.user?.role?.name === 'Customer') {
-      const { Customer: CustomerModel } = require('../../models');
-      const cust = await CustomerModel.findOne({ where: { user_id: req.user.id } });
-      if (!cust || booking.customer_id !== cust.id) {
-        throw createError('Bạn không có quyền check-in đơn đặt này', 403);
-      }
-    }
-    if (!['Confirmed','Pending'].includes(booking.status)) {
-      throw createError(`Cannot check in. Current status: ${booking.status}`, 400);
-    }
-
-    const now = new Date();
-
-    // AUD-019: Cập nhật thông tin giấy tờ tùy thân thực tế nếu khách khai báo tại check-in
-    const { id_number, special_requests } = req.body;
-    if (id_number && booking.customer) {
-      await booking.customer.update({ id_number: String(id_number).trim() });
-    }
-
-    const bookingUpdates = { status: 'CheckedIn', actual_checkin: now };
-    if (special_requests) bookingUpdates.special_requests = special_requests;
-    await booking.update(bookingUpdates);
-    await booking.room.update({ status: 'Occupied' });
-
-    // Create invoice (draft)
-    const invoiceNumber = `INV-${new Date().getFullYear()}-${String(booking.id).padStart(5,'0')}`;
-    const existingInvoice = await Invoice.findOne({ where: { booking_id: booking.id } });
-    if (!existingInvoice) {
-      await Invoice.create({
-        booking_id: booking.id,
-        hotel_branch_id: hotelBranchId,
-        invoice_number: invoiceNumber,
-        customer_id: booking.customer_id,
-        room_charge: parseFloat(booking.room_price_total),
-        status: 'Draft',
-      });
-    }
-
-    // Notification
-    await Notification.create({
-      type: 'CheckIn',
-      hotel_branch_id: hotelBranchId,
-      title: 'Check-In thành công',
-      message: `${booking.customer.full_name} đã check-in phòng ${booking.room.room_number}`,
-      related_id: booking.id,
-      related_type: 'booking',
-    });
-
-    req.io?.emit('checkin:completed', {
-      bookingId: booking.id,
-      room_number: booking.room.room_number,
-      customer_name: booking.customer.full_name,
-    });
-
-    res.json({ success: true, message: 'Check-in successful', data: { bookingId: booking.id, actual_checkin: now } });
-  } catch (err) { next(err); }
-};
-
-// POST /api/checkout/:bookingId
 const checkOut = async (req, res, next) => {
+  let transaction;
   try {
-    const { extra_fee = 0, extra_fee_note } = req.body;
+    const extraFee = req.body?.extra_fee == null ? 0 : Number(req.body.extra_fee);
+    const extraFeeNote = String(req.body?.extra_fee_note || '').trim();
+    if (!Number.isFinite(extraFee) || extraFee < 0 || extraFee > 1000000000) {
+      throw createError('Phụ phí không hợp lệ', 400);
+    }
+    if (extraFeeNote.length > 255) throw createError('Ghi chú phụ phí tối đa 255 ký tự', 400);
+
+    transaction = await sequelize.transaction();
     const booking = await Booking.findByPk(req.params.bookingId, {
-      include: [
-        { model: Room, as: 'room' },
-        { model: Customer, as: 'customer' },
-        { model: Invoice, as: 'invoice' },
-      ],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+      include: [{ model: Customer, as: 'customer', attributes: ['full_name', 'email'] }],
     });
     if (!booking) throw createError('Booking not found', 404);
-    const hotelBranchId = booking.hotel_branch_id || booking.room?.hotel_branch_id;
-    if (!hotelBranchId) throw createError('Booking is not assigned to a hotel branch', 422);
-    if (req.user?.role?.name === 'Customer') {
-      const { Customer: CustomerModel } = require('../../models');
-      const cust = await CustomerModel.findOne({ where: { user_id: req.user.id } });
-      if (!cust || booking.customer_id !== cust.id) {
-        throw createError('Bạn không có quyền check-out đơn đặt này', 403);
-      }
+    if (booking.status !== 'CheckedIn') {
+      throw createError('Đơn chưa check-in hoặc đã check-out', 409);
     }
-    if (booking.status !== 'CheckedIn') throw createError('Guest has not checked in', 400);
+
+    const room = await Room.findByPk(booking.room_id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!room || room.status !== 'Occupied') {
+      throw createError('Phòng không ở trạng thái đang có khách', 409);
+    }
+    const hotelBranchId = booking.hotel_branch_id || room.hotel_branch_id;
+    if (!hotelBranchId) throw createError('Booking is not assigned to a hotel branch', 422);
 
     const now = new Date();
-
-    // AUD-009: Ràng buộc múi giờ Việt Nam (UTC+7) 12:00 trưa cho giờ trả phòng quy chuẩn
-    const checkoutDateStr = typeof booking.checkout_date === 'string'
+    const checkoutDate = typeof booking.checkout_date === 'string'
       ? booking.checkout_date.slice(0, 10)
       : new Date(booking.checkout_date).toISOString().slice(0, 10);
-    const scheduledCheckout = new Date(`${checkoutDateStr}T12:00:00+07:00`);
-    const extraHours = Math.max(0, Math.ceil((now.getTime() - scheduledCheckout.getTime()) / (1000 * 60 * 60)));
-
-    const isStaff = isStaffUser(req.user);
-    const sanitizedExtraFee = isStaff ? Math.max(0, parseFloat(extra_fee) || 0) : (extraHours > 0 ? extraHours * 50000 : 0);
+    const scheduledCheckout = new Date(`${checkoutDate}T12:00:00+07:00`);
+    const extendedHours = Math.max(0, Math.ceil(
+      (now.getTime() - scheduledCheckout.getTime()) / (1000 * 60 * 60)
+    ));
 
     await booking.update({
       status: 'CheckedOut',
       actual_checkout: now,
-      extended_hours: extraHours,
-      extra_fee: sanitizedExtraFee,
-    });
-
-    // Update room to Cleaning
-    await booking.room.update({ status: 'Cleaning' });
-
-    // Create housekeeping task automatically (AUD-021: Gán đúng hotel_branch_id)
-    const { HousekeepingTask } = require('../../models');
+      checked_out_by: req.user.id,
+      extended_hours: extendedHours,
+      extra_fee: extraFee,
+    }, { transaction });
+    await room.update({ status: 'Cleaning' }, { transaction });
     await HousekeepingTask.create({
-      room_id: booking.room_id,
+      room_id: room.id,
       hotel_branch_id: hotelBranchId,
       task_type: 'Cleaning',
       priority: 'High',
       status: 'Pending',
       notes: `Auto-created after checkout of booking #${booking.id}`,
       created_by: req.user.id,
-    });
+    }, { transaction });
 
-    // AUD-017: Giá đặt phòng đã bao gồm thuế GTGT. Chỉ tính thêm thuế GTGT 10% cho phụ phí phát sinh thêm (nếu có)
-    if (booking.invoice) {
-      const extraFeeTax = Math.round(sanitizedExtraFee * 0.1);
-      const totalAmount = parseFloat(booking.invoice.room_charge) +
-                          parseFloat(booking.invoice.service_charge) +
-                          sanitizedExtraFee + extraFeeTax -
-                          parseFloat(booking.invoice.discount_amount);
-      const taxAmount = Math.round(parseFloat(booking.invoice.room_charge) * 0.1 / 1.1) + extraFeeTax;
-      await booking.invoice.update({
-        extra_fee: sanitizedExtraFee,
-        tax_amount: taxAmount,
-        total_amount: totalAmount,
-        status: 'Issued',
-        issued_at: now,
-        due_date: new Date(now.getTime() + 24 * 60 * 60 * 1000),
-      });
+    let invoice = await Invoice.findOne({
+      where: { booking_id: booking.id },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!invoice) {
+      invoice = await Invoice.create({
+        booking_id: booking.id,
+        hotel_branch_id: hotelBranchId,
+        invoice_number: `INV-${now.getFullYear()}-${String(booking.id).padStart(5, '0')}`,
+        customer_id: booking.customer_id,
+        room_charge: Number(booking.room_price_total || 0),
+        status: 'Draft',
+      }, { transaction });
     }
+
+    const baseRoomCharge = Number(invoice.room_charge || 0);
+    const serviceCharge = Number(invoice.service_charge || 0);
+    const discountAmount = Number(invoice.discount_amount || 0);
+    const extraFeeTax = Math.round(extraFee * 0.1);
+    const totalAmount = baseRoomCharge + serviceCharge + extraFee + extraFeeTax - discountAmount;
+    const taxAmount = Math.round(baseRoomCharge * 0.1 / 1.1) + extraFeeTax;
+    await invoice.update({
+      extra_fee: extraFee,
+      tax_amount: taxAmount,
+      total_amount: totalAmount,
+      status: 'Issued',
+      issued_at: now,
+      due_date: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+    }, { transaction });
+
+    await AuditLog.create({
+      actor_id: req.user.id,
+      action: 'CHECK_OUT',
+      entity: 'booking',
+      entity_id: booking.id,
+      detail: { room_id: room.id, extra_fee: extraFee, note: extraFeeNote || null },
+    }, { transaction });
+    await Notification.create({
+      type: 'CheckOut',
+      hotel_branch_id: hotelBranchId,
+      title: 'Check-Out hoàn tất',
+      message: `Booking ${booking.booking_code} đã check-out phòng ${room.room_number}`,
+      related_id: booking.id,
+      related_type: 'booking',
+    }, { transaction });
+    await transaction.commit();
 
     req.io?.emit('checkout:completed', {
       bookingId: booking.id,
-      room_number: booking.room.room_number,
+      room_number: room.room_number,
+    });
+    const email = await emailService.sendCheckoutInvoice({
+      to: booking.customer?.email || booking.guest_email || booking.booker_email,
+      name: booking.customer?.full_name || booking.guest_name || booking.booker_name,
+      bookingCode: booking.booking_code,
+      invoiceNumber: invoice.invoice_number,
+      roomNumber: room.room_number,
+      totalAmount,
     });
 
     res.json({
       success: true,
       message: 'Check-out successful. Housekeeping task created.',
-      data: { bookingId: booking.id, actual_checkout: now, extended_hours: extraHours },
+      data: {
+        bookingId: booking.id,
+        status: 'CheckedOut',
+        actual_checkout: now,
+        extended_hours: extendedHours,
+        invoice,
+        emailSent: email.sent === true,
+      },
     });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
 };
 
-module.exports = { checkIn, checkOut };
+module.exports = { checkOut };

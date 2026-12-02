@@ -33,6 +33,7 @@ const paymentsRoutes     = require('./modules/payments/payments.routes');
 const toursRoutes        = require('./modules/tours/tours.routes');
 const carRentalsRoutes   = require('./modules/car-rentals/car-rentals.routes');
 const ordersRoutes       = require('./modules/orders/orders.routes');
+const serviceRequestsRoutes = require('./modules/service-requests/serviceRequests.routes');
 const ordersController   = require('./modules/orders/orders.controller');
 const toursController    = require('./modules/tours/tours.controller');
 const carRentalsController = require('./modules/car-rentals/car-rentals.controller');
@@ -133,6 +134,7 @@ app.use(`${API}/payments`,    paymentsRoutes);
 app.use(`${API}/tours`,       toursRoutes);
 app.use(`${API}/cars`,        carRentalsRoutes);
 app.use(`${API}/orders`,      ordersRoutes);
+app.use(`${API}`,             serviceRequestsRoutes);
 app.post(`${API}/checkout`,   ordersController.checkout);
 app.post('/staff/bookings/lookup', authenticate, authorize('Admin','Receptionist'), lookupBooking);
 app.get('/staff/arrivals', authenticate, authorize('Admin','Receptionist'), getArrivals);
@@ -211,14 +213,64 @@ const startServer = async () => {
 
   // Auto-ensure critical tables exist (safe: CREATE TABLE IF NOT EXISTS, no alter/drop)
   try {
-    const { CheckoutIdempotency, AuthRefreshSession, BookingQRToken, StayRegistration, AuditLog } = require('./models');
+    const {
+      CheckoutIdempotency,
+      AuthRefreshSession,
+      BookingQRToken,
+      StayRegistration,
+      AuditLog,
+      Partner,
+      PartnerService,
+      ServiceRequest,
+      EmailOtp,
+    } = require('./models');
     await Promise.all([
       CheckoutIdempotency.sync(),
       AuthRefreshSession.sync(),
       BookingQRToken.sync(),
       StayRegistration.sync(),
       AuditLog.sync(),
+      EmailOtp.sync(),
     ]);
+    await Partner.sync();
+    await PartnerService.sync();
+    await ServiceRequest.sync();
+
+    const [orderCols] = await sequelize.query(
+      `SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders' AND COLUMN_NAME IN ('user_id','service_type','order_status')`
+    );
+    const colMap = Object.fromEntries((orderCols || []).map((c) => [c.COLUMN_NAME, c.COLUMN_TYPE]));
+    if (!colMap.user_id) {
+      await sequelize.query(`ALTER TABLE orders ADD COLUMN user_id INT NULL AFTER id`);
+    }
+    if (!colMap.service_type) {
+      await sequelize.query(`ALTER TABLE orders ADD COLUMN service_type VARCHAR(20) NOT NULL DEFAULT 'hotel' AFTER customer_id`);
+    }
+    if (colMap.order_status && !String(colMap.order_status).includes('REQUESTED')) {
+      await sequelize.query(
+        `ALTER TABLE orders MODIFY COLUMN order_status ENUM('REQUESTED','PENDING_PAYMENT','CONFIRMED','IN_PROGRESS','COMPLETED','CANCELLED','REJECTED') NOT NULL DEFAULT 'PENDING_PAYMENT'`
+      );
+    }
+
+    const partnerCount = await Partner.count();
+    if (partnerCount === 0) {
+      const [p1, p2, p3, p4] = await Partner.bulkCreate([
+        { name: 'Đà Nẵng Discovery Travel', service_type: 'tour', contact_name: 'Nguyễn Minh Tuấn', phone: '0905123456', email: 'booking@danangdiscovery.vn', cancel_policy: 'Hủy miễn phí trước 24 giờ so với giờ khởi hành. Hủy trong vòng 24 giờ phụ thu 30% theo quy định đối tác.', is_active: true },
+        { name: 'Phú Quốc Ocean Explorer', service_type: 'tour', contact_name: 'Trần Thu Hà', phone: '0918234567', email: 'ops@oceanexplorer.vn', cancel_policy: 'Hủy miễn phí trước 48 giờ. Thời tiết xấu không thể ra khơi sẽ được đổi ngày hoặc hủy miễn phí 100%.', is_active: true },
+        { name: 'Miền Trung Auto Rent', service_type: 'car', contact_name: 'Lê Văn Hùng', phone: '0935987654', email: 'dieuhanh@mientrungcar.vn', cancel_policy: 'Hủy miễn phí trước 12 giờ so với giờ nhận xe. Khách kiểm tra xe và xuất trình CCCD/GPLX trực tiếp khi bàn giao.', is_active: true },
+        { name: 'LuxDrive Việt Nam', service_type: 'car', contact_name: 'Phạm Quốc Bảo', phone: '0988765432', email: 'support@luxdrive.vn', cancel_policy: 'Hủy miễn phí trước 24 giờ. Hỗ trợ giao xe tận sảnh khách sạn hoặc sân bay; đối tác xác nhận lịch trống qua lễ tân.', is_active: true },
+      ]);
+      await PartnerService.bulkCreate([
+        { partner_id: p1.id, service_type: 'tour', title: 'Tour Bà Nà Hills & Cầu Vàng trọn gói 1 ngày', description: 'Khám phá Làng Pháp, Cầu Vàng, Fantasy Park kèm xe đưa đón tại khách sạn và hướng dẫn viên bản địa.', city_name: 'Đà Nẵng', price_from: 1250000, price_unit: 'người', image_url: 'https://images.unsplash.com/photo-1570789210967-2cac24afeb00?w=800', is_active: true },
+        { partner_id: p1.id, service_type: 'tour', title: 'Ngũ Hành Sơn – Phố cổ Hội An về đêm', description: 'Tham quan danh thắng Ngũ Hành Sơn, dạo thuyền thả hoa đăng trên sông Hoài và thưởng thức đặc sản Hội An.', city_name: 'Đà Nẵng', price_from: 550000, price_unit: 'người', image_url: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800', is_active: true },
+        { partner_id: p2.id, service_type: 'tour', title: 'Tour Cano 4 Đảo Phú Quốc & Cáp Treo Hòn Thơm', description: 'Lặn ngắm san hô tại Hòn Gầm Ghì, Hòn Mây Rút, ăn trưa hải sản và trải nghiệm cáp treo vượt biển.', city_name: 'Phú Quốc', price_from: 850000, price_unit: 'người', image_url: 'https://images.unsplash.com/photo-1544644181-1484b3fdfc62?w=800', is_active: true },
+        { partner_id: p2.id, service_type: 'tour', title: 'Tour 3 Đảo Nha Trang & Tắm Bùn Hòn Tằm', description: 'Khám phá Hòn Mun, dùng bữa trưa làng chài và thư giãn tắm bùn khoáng nóng cao cấp.', city_name: 'Nha Trang', price_from: 750000, price_unit: 'người', image_url: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800', is_active: true },
+        { partner_id: p3.id, service_type: 'car', title: 'Hyundai Accent 2024 Tự lái (Sedan 5 chỗ)', description: 'Xe đời mới tiết kiệm nhiên liệu, giao nhận tận khách sạn hoặc sân bay Đà Nẵng.', city_name: 'Đà Nẵng', price_from: 600000, price_unit: 'ngày', image_url: 'https://images.unsplash.com/photo-1580273916550-e323be2ae537?w=800', is_active: true },
+        { partner_id: p3.id, service_type: 'car', title: 'Toyota Fortuner 7 chỗ (Tự lái / Kèm tài xế)', description: 'SUV 7 chỗ gầm cao rộng rãi cho gia đình du lịch đường dài, hỗ trợ giao xe tận nơi.', city_name: 'Đà Nẵng', price_from: 1100000, price_unit: 'ngày', image_url: 'https://images.unsplash.com/photo-1533473359331-0135ef1b58bf?w=800', is_active: true },
+        { partner_id: p4.id, service_type: 'car', title: 'VinFast VF8 Eco (SUV Điện cao cấp)', description: 'SUV điện êm ái, giao xe tại sân bay hoặc sảnh khách sạn LuxHome.', city_name: 'Phú Quốc', price_from: 1200000, price_unit: 'ngày', image_url: 'https://images.unsplash.com/photo-1617814076367-b759c7d7e738?w=800', is_active: true },
+        { partner_id: p4.id, service_type: 'car', title: 'Xe Sedan đưa đón sân bay 1 chiều', description: 'Đón tiễn sân bay đúng giờ, tài xế chuyên nghiệp, bảng tên đón tại sảnh đến.', city_name: 'Đà Nẵng', price_from: 350000, price_unit: 'chuyến', image_url: 'https://images.unsplash.com/photo-1549399542-7e3f8b79c341?w=800', is_active: true },
+      ]);
+    }
   } catch (syncErr) {
     console.warn('⚠️ Warning during model table sync:', syncErr.message);
   }

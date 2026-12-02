@@ -95,7 +95,7 @@ const getOccupancy = async (req, res, next) => {
       ],
       where: {
         checkin_date: { [Op.between]: [fromDate, toDate] },
-        status: { [Op.in]: ['CheckedIn','CheckedOut','Confirmed'] },
+        status: { [Op.in]: ['CheckedIn','CheckedOut','Confirmed','PreCheckedIn'] },
       },
       group: [fn('DATE', col('checkin_date'))],
       order: [[fn('DATE', col('checkin_date')), 'ASC']],

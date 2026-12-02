@@ -77,6 +77,9 @@ const createPaymentSession = async (req, res, next) => {
     }
 
     const target = await paymentService.resolveOrderOrBooking(orderId);
+    if (target.order?.service_type === 'tour' || target.order?.service_type === 'car') {
+      throw createError('Dịch vụ Tour/Thuê xe thanh toán trực tiếp cho đối tác, không hỗ trợ thanh toán online qua khách sạn.', 400);
+    }
     if (target.order?.payment_status === 'PAID') {
       throw createError('Đơn hàng đã được thanh toán', 409);
     }

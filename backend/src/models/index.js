@@ -152,6 +152,7 @@ const Booking = sequelize.define('Booking', {
   hotel_branch_id: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 1 },
   room_id: { type: DataTypes.INTEGER, allowNull: false },
   booking_code: { type: DataTypes.STRING(20), unique: true, allowNull: false },
+  short_code: { type: DataTypes.STRING(9), unique: true, allowNull: false },
   booker_name: DataTypes.STRING(100),
   booker_email: DataTypes.STRING(100),
   booker_phone: DataTypes.STRING(20),
@@ -161,9 +162,15 @@ const Booking = sequelize.define('Booking', {
   checkout_date: { type: DataTypes.DATEONLY, allowNull: false },
   actual_checkin: DataTypes.DATE,
   actual_checkout: DataTypes.DATE,
+  eta: DataTypes.STRING(5),
+  checkout_requested_at: DataTypes.DATE,
+  checkout_request_note: DataTypes.STRING(255),
+  late_checkout_requested: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  checked_in_by: DataTypes.INTEGER,
+  checked_out_by: DataTypes.INTEGER,
   num_guests: { type: DataTypes.INTEGER, defaultValue: 1 },
   status: {
-    type: DataTypes.ENUM('Pending','Confirmed','CheckedIn','CheckedOut','Cancelled','NoShow'),
+    type: DataTypes.ENUM('Pending','Confirmed','PreCheckedIn','CheckedIn','CheckedOut','Cancelled','NoShow'),
     defaultValue: 'Pending',
   },
   cancellation_reason: DataTypes.TEXT,
@@ -203,6 +210,9 @@ const StayRegistration = sequelize.define('StayRegistration', {
   nationality: DataTypes.STRING(80),
   doc_type: { type: DataTypes.ENUM('CCCD','PASSPORT','OTHER'), allowNull: false, defaultValue: 'CCCD' },
   doc_number_enc: { type: DataTypes.TEXT, allowNull: false },
+  id_number_last4: DataTypes.STRING(4),
+  phone: DataTypes.STRING(30),
+  is_primary: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   doc_number_idx: DataTypes.STRING(128),
   exception_reason: DataTypes.TEXT,
   registered_by: { type: DataTypes.INTEGER, allowNull: false },
@@ -363,7 +373,9 @@ const ConsultationRequest = sequelize.define('ConsultationRequest', {
 // ── Unified Order & OrderItem ─────────────────────────────────
 const Order = sequelize.define('Order', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  user_id: { type: DataTypes.INTEGER, allowNull: true },
   customer_id: { type: DataTypes.INTEGER, allowNull: false },
+  service_type: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'hotel' },
   order_code: { type: DataTypes.STRING(50), allowNull: false, unique: true },
   total_amount: { type: DataTypes.DECIMAL(12,2), defaultValue: 0 },
   discount_amount: { type: DataTypes.DECIMAL(12,2), defaultValue: 0 },
@@ -373,7 +385,7 @@ const Order = sequelize.define('Order', {
     defaultValue: 'UNPAID',
   },
   order_status: {
-    type: DataTypes.ENUM('PENDING_PAYMENT','CONFIRMED','IN_PROGRESS','COMPLETED','CANCELLED'),
+    type: DataTypes.ENUM('REQUESTED','PENDING_PAYMENT','CONFIRMED','IN_PROGRESS','COMPLETED','CANCELLED','REJECTED'),
     defaultValue: 'PENDING_PAYMENT',
   },
   contact_name: DataTypes.STRING(100),
@@ -496,6 +508,57 @@ const CarRentalBooking = sequelize.define('CarRentalBooking', {
   status: { type: DataTypes.ENUM('Pending','Confirmed','Active','Completed','Cancelled'), defaultValue: 'Pending' },
 }, { tableName: 'car_rental_bookings' });
 
+// ── External Partner Tour & Car Rental Requests ───────────────
+const Partner = sequelize.define('Partner', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  name: { type: DataTypes.STRING(150), allowNull: false },
+  service_type: { type: DataTypes.STRING(20), allowNull: false }, // 'tour' | 'car'
+  contact_name: DataTypes.STRING(100),
+  phone: DataTypes.STRING(30),
+  email: DataTypes.STRING(150),
+  cancel_policy: DataTypes.TEXT,
+  is_active: { type: DataTypes.BOOLEAN, defaultValue: true },
+}, { tableName: 'partners' });
+
+const PartnerService = sequelize.define('PartnerService', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  partner_id: { type: DataTypes.INTEGER, allowNull: false },
+  service_type: { type: DataTypes.STRING(20), allowNull: false }, // 'tour' | 'car'
+  title: { type: DataTypes.STRING(200), allowNull: false },
+  description: DataTypes.TEXT,
+  city_name: DataTypes.STRING(100),
+  price_from: { type: DataTypes.DECIMAL(12,0), allowNull: false, defaultValue: 0 },
+  price_unit: { type: DataTypes.STRING(30), defaultValue: 'người' }, // 'người' | 'ngày' | 'chuyến'
+  image_url: DataTypes.STRING(300),
+  is_active: { type: DataTypes.BOOLEAN, defaultValue: true },
+}, { tableName: 'partner_services' });
+
+const ServiceRequest = sequelize.define('ServiceRequest', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  order_id: { type: DataTypes.INTEGER, allowNull: false },
+  partner_id: { type: DataTypes.INTEGER, allowNull: false },
+  service_id: { type: DataTypes.INTEGER, allowNull: false },
+  start_at: { type: DataTypes.DATE, allowNull: false },
+  end_at: DataTypes.DATE,
+  people_count: DataTypes.INTEGER,
+  pickup_location: DataTypes.STRING(255),
+  customer_note: DataTypes.TEXT,
+  status: { type: DataTypes.STRING(20), allowNull: false, defaultValue: 'requested' },
+  staff_note: DataTypes.TEXT,
+  handled_by: DataTypes.INTEGER,
+  handled_at: DataTypes.DATE,
+}, { tableName: 'service_requests' });
+
+const EmailOtp = sequelize.define('EmailOtp', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  email: { type: DataTypes.STRING(100), allowNull: false },
+  otp_hash: { type: DataTypes.STRING(128), allowNull: false },
+  attempts: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  expires_at: { type: DataTypes.DATE, allowNull: false },
+  used_at: DataTypes.DATE,
+  created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
+}, { tableName: 'email_otps', updatedAt: false });
+
 // ════════════════════════════════════════════════════════════
 // ASSOCIATIONS
 // ════════════════════════════════════════════════════════════
@@ -542,6 +605,8 @@ StayRegistration.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' })
 Booking.hasMany(AuditLog, { foreignKey: 'entity_id', constraints: false, as: 'auditLogs' });
 
 // Unified Order Associations
+User.hasMany(Order, { foreignKey: 'user_id', as: 'orders' });
+Order.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 Customer.hasMany(Order, { foreignKey: 'customer_id', as: 'orders' });
 Order.belongsTo(Customer, { foreignKey: 'customer_id', as: 'customer' });
 
@@ -603,7 +668,7 @@ HousekeepingTask.belongsTo(User, { foreignKey: 'assigned_to', as: 'assignee' });
 HotelBranch.hasMany(HousekeepingTask, { foreignKey: 'hotel_branch_id', as: 'tasks' });
 HousekeepingTask.belongsTo(HotelBranch, { foreignKey: 'hotel_branch_id', as: 'branch' });
 
-Booking.hasOne(Invoice, { foreignKey: 'booking_id' });
+Booking.hasOne(Invoice, { foreignKey: 'booking_id', as: 'invoice' });
 Invoice.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' });
 HotelBranch.hasMany(Invoice, { foreignKey: 'hotel_branch_id', as: 'invoices' });
 Invoice.belongsTo(HotelBranch, { foreignKey: 'hotel_branch_id', as: 'branch' });
@@ -618,6 +683,22 @@ User.hasMany(Notification, { foreignKey: 'user_id' });
 Notification.belongsTo(User, { foreignKey: 'user_id', as: 'user' });
 HotelBranch.hasMany(Notification, { foreignKey: 'hotel_branch_id', as: 'notifications' });
 Notification.belongsTo(HotelBranch, { foreignKey: 'hotel_branch_id', as: 'branch' });
+
+// Partner & Service Request Associations
+Partner.hasMany(PartnerService, { foreignKey: 'partner_id', as: 'services' });
+PartnerService.belongsTo(Partner, { foreignKey: 'partner_id', as: 'partner' });
+
+Order.hasMany(ServiceRequest, { foreignKey: 'order_id', as: 'serviceRequests' });
+ServiceRequest.belongsTo(Order, { foreignKey: 'order_id', as: 'order' });
+
+Partner.hasMany(ServiceRequest, { foreignKey: 'partner_id', as: 'serviceRequests' });
+ServiceRequest.belongsTo(Partner, { foreignKey: 'partner_id', as: 'partner' });
+
+PartnerService.hasMany(ServiceRequest, { foreignKey: 'service_id', as: 'requests' });
+ServiceRequest.belongsTo(PartnerService, { foreignKey: 'service_id', as: 'service' });
+
+User.hasMany(ServiceRequest, { foreignKey: 'handled_by', as: 'handledServiceRequests' });
+ServiceRequest.belongsTo(User, { foreignKey: 'handled_by', as: 'handler' });
 
 module.exports = {
   sequelize,
@@ -634,4 +715,5 @@ module.exports = {
   AuthRefreshSession,
   Tour, TourSchedule, TourItinerary, TourBooking,
   Car, CarRentalBooking,
+  Partner, PartnerService, ServiceRequest, EmailOtp,
 };

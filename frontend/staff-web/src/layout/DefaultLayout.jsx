@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import api from '../api';
 import AppSidebar from '../components/AppSidebar';
 import AppHeader from '../components/AppHeader';
 import AppFooter from '../components/AppFooter';
@@ -8,6 +9,8 @@ import HotelCheckInOut from '../views/hotel/HotelCheckInOut';
 import HotelHousekeeping from '../views/hotel/HotelHousekeeping';
 import HotelServices from '../views/hotel/HotelServices';
 import HotelInvoices from '../views/hotel/HotelInvoices';
+import PartnerServiceRequests from '../views/hotel/PartnerServiceRequests';
+import PartnerManagement from '../views/hotel/PartnerManagement';
 
 export default function DefaultLayout({
   user,
@@ -23,6 +26,15 @@ export default function DefaultLayout({
   const [activeNav, setActiveNav] = useState('bookings');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [pendingServiceRequests, setPendingServiceRequests] = useState(0);
+
+  useEffect(() => {
+    api.get('/staff/service-requests', { params: { status: 'requested' } })
+      .then(({ data }) => {
+        if (Array.isArray(data?.data)) setPendingServiceRequests(data.data.length);
+      })
+      .catch(() => {});
+  }, []);
 
   // Modals state
   const [showNewBookingModal, setShowNewBookingModal] = useState(false);
@@ -93,6 +105,16 @@ export default function DefaultLayout({
         );
       case 'invoices':
         return <HotelInvoices />;
+      case 'service-requests':
+        return <PartnerServiceRequests onPendingCountChange={setPendingServiceRequests} />;
+      case 'partners-services':
+        return user?.role === 'Admin' ? (
+          <PartnerManagement />
+        ) : (
+          <div className="alert alert-danger" role="alert">
+            Chỉ quản trị viên (Admin) mới có quyền quản lý đối tác &amp; dịch vụ.
+          </div>
+        );
       default:
         return (
           <div className="alert alert-danger" role="alert">
@@ -106,12 +128,14 @@ export default function DefaultLayout({
     <div className={`default-layout-wrapper ${collapsed ? 'layout-collapsed' : ''}`}>
       {/* 1. App Sidebar */}
       <AppSidebar
+        user={user}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
         collapsed={collapsed}
         onToggleCollapse={() => setCollapsed(!collapsed)}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
+        pendingRequestsCount={pendingServiceRequests}
       />
 
       {/* 2. Main Wrapper (Header + Content + Footer) */}

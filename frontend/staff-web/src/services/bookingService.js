@@ -33,13 +33,37 @@ export const cancelBookingApi = (id, reason) =>
 export const fetchMyBookings = () =>
   api.get('/bookings/my').then((r) => r.data);
 
+/** Staff search by short code, booking code, phone, name or email */
+export const searchStaffBookings = (q) =>
+  api.get('/bookings/staff/lookup', { params: { q } }).then((r) => r.data);
+
+/** Today's staff arrivals */
+export const fetchStaffArrivals = (params = {}) =>
+  api.get('/bookings/staff/arrivals', { params }).then((r) => r.data);
+
+/** Staff booking details with masked stay-registration document numbers */
+export const fetchStaffBooking = (id) =>
+  api.get(`/bookings/staff/${id}`).then((r) => r.data);
+
+/** Available rooms matching this booking's room type */
+export const fetchRoomsForBooking = (id) =>
+  api.get(`/bookings/staff/${id}/rooms`).then((r) => r.data);
+
+/** Reveal one guest's identity number; the server writes the audit record */
+export const revealStaffGuestId = (bookingId, guestId) =>
+  api.post(`/bookings/staff/${bookingId}/reveal-id`, { guest_id: guestId }).then((r) => r.data);
+
+/** Staff finalizes check-in after assigning a room and verifying original IDs */
+export const finalizeStaffCheckIn = (bookingId, payload) =>
+  api.post(`/staff/bookings/${bookingId}/check-in`, payload).then((r) => r.data);
+
 // ─────────────────────────────────────────────
 //  CHECK-IN / CHECK-OUT
 // ─────────────────────────────────────────────
 
 /** Xác nhận check-in — chuyển trạng thái sang CheckedIn, tạo invoice Draft */
-export const doCheckIn = (bookingId) =>
-  api.post(`/checkin/${bookingId}`).then((r) => r.data);
+export const doCheckIn = (bookingId, payload = {}) =>
+  api.post(`/staff/bookings/${bookingId}/check-in`, payload).then((r) => r.data);
 
 /** Xác nhận check-out — tính phụ phí, phát sinh task buồng phòng */
 export const doCheckOut = (bookingId, payload = {}) =>

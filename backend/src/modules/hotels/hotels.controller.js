@@ -126,7 +126,7 @@ const searchHotels = async (req, res, next) => {
       conditions.push(`NOT EXISTS (
         SELECT 1 FROM bookings booking
         WHERE booking.room_id = r.id
-          AND booking.status IN ('Pending', 'Confirmed', 'CheckedIn')
+          AND booking.status IN ('Pending', 'Confirmed', 'PreCheckedIn', 'CheckedIn')
           AND booking.checkin_date < :checkOut
           AND booking.checkout_date > :checkIn
       )`);

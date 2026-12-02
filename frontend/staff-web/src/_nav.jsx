@@ -1,5 +1,7 @@
 import {
+  Briefcase,
   CalendarCheck,
+  Compass,
   Hotel,
   KeyRound,
   Receipt,
@@ -47,5 +49,22 @@ export const navItems = [
     name: 'Hóa Đơn & Báo Cáo',
     id: 'invoices',
     icon: Receipt,
+  },
+  {
+    type: 'title',
+    name: 'ĐỐI TÁC NGOÀI',
+  },
+  {
+    type: 'item',
+    name: 'Yêu Cầu Tour & Xe',
+    id: 'service-requests',
+    icon: Compass,
+  },
+  {
+    type: 'item',
+    name: 'Đối Tác & Dịch Vụ',
+    id: 'partners-services',
+    icon: Briefcase,
+    adminOnly: true,
   },
 ];

@@ -54,7 +54,7 @@ test('staffCheckIn: returns 404 when booking does not exist', async () => {
   }
 });
 
-test('staffCheckIn: returns 400 when booking status is not Confirmed', async () => {
+test('staffCheckIn: rejects bookings that are not in a check-in state', async () => {
   const originals = { findByPk: Booking.findByPk };
 
   Booking.findByPk = async () => ({
@@ -77,13 +77,13 @@ test('staffCheckIn: returns 400 when booking status is not Confirmed', async () 
       (err) => { caughtError = err; }
     );
     assert.ok(caughtError, 'should call next with error');
-    assert.equal(caughtError.statusCode, 400);
+    assert.equal(caughtError.statusCode, 409);
   } finally {
     Booking.findByPk = originals.findByPk;
   }
 });
 
-test('staffCheckIn: returns 400 when no guest documents are provided', async () => {
+test('staffCheckIn: requires original-document verification', async () => {
   const originals = { findByPk: Booking.findByPk };
 
   Booking.findByPk = async () => ({
@@ -99,15 +99,15 @@ test('staffCheckIn: returns 400 when no guest documents are provided', async () 
       {
         params: { bookingId: '11' },
         headers: {},
-        body: { guests: [] },   // ← empty guests list
+        body: { guests: [], id_verified: false },
         user: staffUser,
       },
       makeRes(),
       (err) => { caughtError = err; }
     );
     assert.ok(caughtError, 'should call next with error');
-    // GUEST_DOC_REQUIRED → 400
     assert.equal(caughtError.statusCode, 400);
+    assert.equal(caughtError.code, 'ID_VERIFICATION_REQUIRED');
   } finally {
     Booking.findByPk = originals.findByPk;
   }
@@ -119,13 +119,22 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
     roomFindByPk: Room.findByPk,
     transaction: sequelize.transaction,
     stayCreate: StayRegistration.create,
+    stayFindAll: StayRegistration.findAll,
+    stayDestroy: StayRegistration.destroy,
     qrUpdate: BookingQRToken.update,
+    invoiceFindOne: require('../src/models').Invoice.findOne,
+    invoiceCreate: require('../src/models').Invoice.create,
+    auditCreate: require('../src/models').AuditLog.create,
+    encryptionKey: process.env.ID_ENC_KEY,
   };
 
   const mockRoom = {
     id: 3,
     room_number: '101',
     status: 'Available',
+    is_active: true,
+    room_type_id: 2,
+    hotel_branch_id: 1,
     _updatedStatus: null,
     async update(data, _opts) { this._updatedStatus = data.status; },
   };
@@ -134,9 +143,11 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
     status: 'Confirmed',
     paid_amount: 0,
     room_price_total: 0,
+    room_id: 3,
+    hotel_branch_id: 1,
     guest_name: 'Guest',
     customer: { full_name: 'Guest' },
-    room: mockRoom,
+    room: { ...mockRoom, roomType: { max_guests: 2 } },
     _updatedStatus: null,
     async update(data, _opts) { this._updatedStatus = data.status; },
   };
@@ -153,7 +164,13 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
   Room.findByPk = async () => mockRoom;
   sequelize.transaction = async () => t;
   StayRegistration.create = async () => ({ id: 1 });
+  StayRegistration.findAll = async () => [];
+  StayRegistration.destroy = async () => 0;
   BookingQRToken.update = async () => [1];
+  require('../src/models').Invoice.findOne = async () => null;
+  require('../src/models').Invoice.create = async () => ({ id: 1 });
+  require('../src/models').AuditLog.create = async () => ({ id: 1 });
+  process.env.ID_ENC_KEY = require('crypto').randomBytes(32).toString('hex');
 
   try {
     const res = makeRes();
@@ -163,8 +180,9 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
         headers: {},
         body: {
           rooms: [],
-          guests: [{ docNumber: 'CCCD123456', fullName: 'Guest', nationality: 'VN', docType: 'CCCD' }],
+          guests: [{ docNumber: '001201019999', fullName: 'Guest', nationality: 'VN', docType: 'CCCD' }],
           collectPayment: { amount: 0 },
+          id_verified: true,
         },
         user: staffUser,
       },
@@ -180,6 +198,13 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
     Room.findByPk = originals.roomFindByPk;
     sequelize.transaction = originals.transaction;
     StayRegistration.create = originals.stayCreate;
+    StayRegistration.findAll = originals.stayFindAll;
+    StayRegistration.destroy = originals.stayDestroy;
     BookingQRToken.update = originals.qrUpdate;
+    require('../src/models').Invoice.findOne = originals.invoiceFindOne;
+    require('../src/models').Invoice.create = originals.invoiceCreate;
+    require('../src/models').AuditLog.create = originals.auditCreate;
+    if (originals.encryptionKey === undefined) delete process.env.ID_ENC_KEY;
+    else process.env.ID_ENC_KEY = originals.encryptionKey;
   }
 });

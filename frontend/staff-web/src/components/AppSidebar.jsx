@@ -3,12 +3,14 @@ import { navItems } from '../_nav';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 export default function AppSidebar({
+  user,
   activeNav,
   onSelectNav,
   collapsed,
   onToggleCollapse,
   mobileOpen,
   onCloseMobile,
+  pendingRequestsCount = 0,
 }) {
   const handleItemClick = (id) => {
     onSelectNav(id);
@@ -41,7 +43,9 @@ export default function AppSidebar({
         {/* Navigation Items */}
         <div className="sidebar-nav-container">
           <ul className="sidebar-nav">
-            {navItems.map((item, idx) => {
+            {navItems
+              .filter((item) => !item.adminOnly || user?.role === 'Admin')
+              .map((item, idx) => {
               if (item.type === 'title') {
                 if (collapsed) return <li key={idx} className="nav-divider" />;
                 return (
@@ -64,7 +68,14 @@ export default function AppSidebar({
                   >
                     {IconComponent && <IconComponent className="nav-icon" size={18} />}
                     {!collapsed && (
-                      <span className="nav-text">{item.name}</span>
+                      <span className="nav-text">
+                        {item.name}
+                        {item.id === 'service-requests' && pendingRequestsCount > 0 && (
+                          <span className="nav-badge badge-warning" style={{ marginLeft: 6 }}>
+                            {pendingRequestsCount}
+                          </span>
+                        )}
+                      </span>
                     )}
                   </button>
                 </li>

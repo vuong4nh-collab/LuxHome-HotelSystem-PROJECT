@@ -2,8 +2,15 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
-const { User, Role, Customer, AuthRefreshSession } = require('../../models');
+const { User, Role, Customer, AuthRefreshSession, EmailOtp } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const emailService = require('../../services/email.service');
+
+const OTP_TTL_MS = 10 * 60 * 1000; // 10 phút
+const MAX_OTP_ATTEMPTS = 5;
+
+const hashOtp = (email, otp) =>
+  crypto.createHash('sha256').update(`${String(email).trim().toLowerCase()}:${String(otp).trim()}`).digest('hex');
 
 const generateToken = (userId, sessionId) =>
   jwt.sign({ id: userId, sid: sessionId }, process.env.JWT_SECRET, {
@@ -236,4 +243,232 @@ const refresh = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { register, login, getMe, changePassword, logout, refresh };
+/**
+ * Tìm hoặc tự tạo User (role Customer) + Customer profile theo email cho luồng khách vãng lai.
+ */
+const findOrCreateGuestCustomer = async ({ full_name, email, phone }, transaction = null) => {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanName = String(full_name || '').trim() || 'Khách hàng LuxHome';
+  const cleanPhone = String(phone || '').trim();
+
+  let user = await User.findOne({
+    where: { email: cleanEmail },
+    include: [{ model: Role, as: 'role' }],
+    transaction,
+  });
+
+  if (!user) {
+    const customerRole = await Role.findOne({ where: { name: 'Customer' }, transaction });
+    if (!customerRole) throw createError('Customer role not configured', 500);
+
+    const unusableSecret = crypto.randomBytes(24).toString('hex');
+    const password_hash = await bcrypt.hash(unusableSecret, 10);
+    user = await User.create(
+      {
+        role_id: customerRole.id,
+        full_name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        password_hash,
+      },
+      { transaction }
+    );
+  } else if (!user.is_active) {
+    throw createError('Tài khoản gắn với email này đang bị khóa', 403);
+  }
+
+  let customer = await Customer.findOne({
+    where: { [Op.or]: [{ user_id: user.id }, { email: cleanEmail }] },
+    transaction,
+  });
+
+  if (!customer) {
+    customer = await Customer.create(
+      {
+        user_id: user.id,
+        full_name: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        nationality: 'Vietnamese',
+      },
+      { transaction }
+    );
+  } else {
+    const patch = {};
+    if (!customer.user_id) patch.user_id = user.id;
+    if (!customer.phone && cleanPhone) patch.phone = cleanPhone;
+    if (!customer.full_name && cleanName) patch.full_name = cleanName;
+    if (Object.keys(patch).length > 0) {
+      await customer.update(patch, { transaction });
+    }
+  }
+
+  return { user, customer };
+};
+
+// POST /api/auth/otp/request
+const requestEmailOtp = async (req, res, next) => {
+  try {
+    const rawEmail = req.body?.email;
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!rawEmail || typeof rawEmail !== 'string' || !emailRegex.test(rawEmail.trim()) || rawEmail.trim().length > 100) {
+      throw createError('Email không hợp lệ', 400);
+    }
+
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    const existingUser = await User.findOne({
+      where: { email: cleanEmail },
+      include: [{ model: Role, as: 'role' }],
+    });
+
+    if (existingUser) {
+      if (!existingUser.is_active) {
+        throw createError('Tài khoản đang bị tạm khóa', 403);
+      }
+      if (existingUser.role?.name && existingUser.role.name !== 'Customer') {
+        throw createError('Tài khoản nhân viên vui lòng đăng nhập bằng mật khẩu', 403);
+      }
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = hashOtp(cleanEmail, otp);
+    const expiresAt = new Date(Date.now() + OTP_TTL_MS);
+
+    // Vô hiệu hóa các OTP chưa dùng trước đó của email này
+    await EmailOtp.update(
+      { used_at: new Date() },
+      { where: { email: cleanEmail, used_at: null } }
+    );
+
+    await EmailOtp.create({
+      email: cleanEmail,
+      otp_hash: otpHash,
+      attempts: 0,
+      expires_at: expiresAt,
+    });
+
+    const mailResult = await emailService.sendOtpEmail({
+      to: cleanEmail,
+      name: existingUser?.full_name || 'Quý khách',
+      otp,
+      expiresMinutes: 10,
+    });
+
+    const isDevFallback = process.env.NODE_ENV !== 'production' && !mailResult.sent;
+
+    return res.json({
+      success: true,
+      message: mailResult.sent
+        ? 'Mã OTP 6 số đã được gửi tới email của bạn (hiệu lực 10 phút).'
+        : 'Mã OTP đã được tạo. Vui lòng kiểm tra email hoặc cấu hình SMTP.',
+      ...(isDevFallback ? { devOtp: otp } : {}),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// POST /api/auth/otp/verify
+const verifyEmailOtp = async (req, res, next) => {
+  try {
+    const rawEmail = req.body?.email;
+    const rawOtp = req.body?.otp;
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!rawEmail || typeof rawEmail !== 'string' || !emailRegex.test(rawEmail.trim())) {
+      throw createError('Email không hợp lệ', 400);
+    }
+    if (!rawOtp || !/^\d{6}$/.test(String(rawOtp).trim())) {
+      throw createError('Mã OTP phải gồm đúng 6 chữ số', 400);
+    }
+
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    const cleanOtp = String(rawOtp).trim();
+
+    const record = await EmailOtp.findOne({
+      where: {
+        email: cleanEmail,
+        used_at: null,
+      },
+      order: [['id', 'DESC']],
+    });
+
+    if (!record || new Date(record.expires_at).getTime() <= Date.now()) {
+      throw createError('Mã OTP không tồn tại hoặc đã hết hạn', 401);
+    }
+
+    if (record.attempts >= MAX_OTP_ATTEMPTS) {
+      await record.update({ used_at: new Date() });
+      throw createError('Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng yêu cầu mã mới.', 429);
+    }
+
+    const expectedBuf = Buffer.from(record.otp_hash, 'hex');
+    const actualBuf = Buffer.from(hashOtp(cleanEmail, cleanOtp), 'hex');
+    const isMatch = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (!isMatch) {
+      const nextAttempts = record.attempts + 1;
+      await record.update({
+        attempts: nextAttempts,
+        ...(nextAttempts >= MAX_OTP_ATTEMPTS ? { used_at: new Date() } : {}),
+      });
+      const remaining = Math.max(0, MAX_OTP_ATTEMPTS - nextAttempts);
+      throw createError(
+        remaining > 0
+          ? `Mã OTP không chính xác. Còn ${remaining} lần thử.`
+          : 'Bạn đã nhập sai OTP quá số lần cho phép. Vui lòng yêu cầu mã mới.',
+        remaining > 0 ? 401 : 429
+      );
+    }
+
+    await record.update({ used_at: new Date() });
+
+    const existingStaffCheck = await User.findOne({
+      where: { email: cleanEmail },
+      include: [{ model: Role, as: 'role' }],
+    });
+    if (existingStaffCheck && existingStaffCheck.role?.name !== 'Customer') {
+      throw createError('Tài khoản nhân viên vui lòng đăng nhập bằng mật khẩu', 403);
+    }
+
+    const { user, customer } = await findOrCreateGuestCustomer({
+      email: cleanEmail,
+      full_name: existingStaffCheck?.full_name || cleanEmail.split('@')[0],
+      phone: existingStaffCheck?.phone || '',
+    });
+
+    await user.update({ last_login: new Date() });
+    const session = await createRefreshSession(user.id);
+    setAuthCookies(res, generateToken(user.id, session.sessionId), session.refreshToken);
+
+    return res.json({
+      success: true,
+      message: 'Đăng nhập OTP thành công',
+      data: {
+        user: {
+          id: user.id,
+          full_name: user.full_name,
+          email: user.email,
+          phone: user.phone,
+          avatar_url: user.avatar_url,
+          role: 'Customer',
+          customerId: customer?.id || null,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = {
+  register,
+  login,
+  getMe,
+  changePassword,
+  logout,
+  refresh,
+  requestEmailOtp,
+  verifyEmailOtp,
+  findOrCreateGuestCustomer,
+  hashOtp,
+};

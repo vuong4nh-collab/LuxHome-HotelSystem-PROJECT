@@ -15,7 +15,13 @@ const {
 } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const { isStaffUser } = require('../../middlewares/auth');
-const { generateBookingCode, hashQrToken, generateQrToken } = require('../../utils/bookingCode');
+const {
+  generateBookingCode,
+  generateShortCode,
+  hashQrToken,
+  generateQrToken,
+} = require('../../utils/bookingCode');
+const { encryptIdNumber, decryptIdNumber } = require('../../utils/idEncryption');
 const emailService = require('../../services/email.service');
 
 const lookupIdempotency = new Map();
@@ -50,6 +56,42 @@ const isValidDateOnly = (value) => {
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 };
+
+const isPreCheckInWindowOpen = (checkinDate) => {
+  const checkinStart = new Date(`${checkinDate}T00:00:00+07:00`).getTime();
+  return Number.isFinite(checkinStart) && Date.now() >= checkinStart - 24 * 60 * 60 * 1000;
+};
+
+const isBookingOwner = async (booking, userId) => {
+  const customer = await Customer.findOne({ where: { user_id: userId }, attributes: ['id'] });
+  return Boolean(customer && booking.customer_id === customer.id);
+};
+
+const writeBookingAudit = (actorId, action, bookingId, detail, transaction) =>
+  AuditLog.create({
+    actor_id: actorId,
+    action,
+    entity: 'booking',
+    entity_id: bookingId,
+    detail,
+  }, { transaction });
+
+const generateUniqueShortCode = async (transaction) => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const shortCode = generateShortCode();
+    const existing = await Booking.findOne({
+      where: { short_code: shortCode },
+      attributes: ['id'],
+      transaction,
+    });
+    if (!existing) return shortCode;
+  }
+  throw createError('Không thể tạo mã nhận phòng duy nhất, vui lòng thử lại', 503, 'SHORT_CODE_UNAVAILABLE');
+};
+
+const getVietnamDate = () => new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Ho_Chi_Minh',
+}).format(new Date());
 
 const normalizeLookupPayload = (reqBody = {}) => {
   const clean = { ...reqBody };
@@ -150,6 +192,356 @@ const getBookingById = async (req, res, next) => {
     }
 
     res.json({ success: true, data: booking });
+  } catch (err) { next(err); }
+};
+
+const getCheckinInfo = async (req, res, next) => {
+  try {
+    const booking = await Booking.findByPk(req.params.id, {
+      attributes: [
+        'id', 'booking_code', 'short_code', 'status', 'checkin_date', 'checkout_date',
+        'num_guests', 'eta', 'special_requests', 'checkout_requested_at',
+        'checkout_request_note', 'late_checkout_requested', 'room_id', 'room_price_total',
+      ],
+      include: [
+        {
+          model: Room,
+          as: 'room',
+          attributes: ['id', 'room_number'],
+          include: [{ model: RoomType, as: 'roomType', attributes: ['name', 'max_guests'] }],
+        },
+        {
+          model: StayRegistration,
+          as: 'stayRegistrations',
+          attributes: ['id', 'full_name', 'doc_type', 'id_number_last4', 'phone', 'is_primary'],
+        },
+        {
+          model: Invoice,
+          as: 'invoice',
+          attributes: ['invoice_number', 'total_amount', 'status', 'issued_at'],
+        },
+      ],
+    });
+    if (!booking) throw createError('Booking not found', 404);
+    if (!isStaffUser(req.user) && !(await isBookingOwner(booking, req.user.id))) {
+      throw createError('Bạn không có quyền truy cập đặt phòng này', 404);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...booking.toJSON(),
+        can_pre_checkin: ['Confirmed', 'PreCheckedIn'].includes(booking.status)
+          && isPreCheckInWindowOpen(booking.checkin_date),
+        stayRegistrations: (booking.stayRegistrations || []).map((guest) => ({
+          id: guest.id,
+          full_name: guest.full_name,
+          doc_type: guest.doc_type,
+          id_number_masked: guest.id_number_last4 ? `****${guest.id_number_last4}` : '****',
+          phone: guest.phone,
+          is_primary: guest.is_primary,
+          can_reveal: Boolean(guest.id_number_last4),
+        })),
+      },
+    });
+  } catch (err) { next(err); }
+};
+
+const preCheckIn = async (req, res, next) => {
+  let transaction;
+  try {
+    const { guests, eta, special_requests: specialRequests, agreed } = req.body || {};
+    if (agreed !== true) throw createError('Cần xác nhận cam kết thông tin chính xác', 400);
+    if (!Array.isArray(guests) || guests.length < 1 || guests.length > 10) {
+      throw createError('Cần khai báo từ 1 đến 10 khách lưu trú', 400);
+    }
+    if (!['12:00', '14:00', '16:00', '18:00', '20:00'].includes(eta)) {
+      throw createError('Giờ đến dự kiến không hợp lệ', 400);
+    }
+    if (specialRequests != null && (typeof specialRequests !== 'string' || specialRequests.trim().length > 255)) {
+      throw createError('Yêu cầu tiện ích tối đa 255 ký tự', 400);
+    }
+
+    const normalizedGuests = guests.map((guest) => {
+      const fullName = String(guest?.full_name || '').trim();
+      const idNumber = String(guest?.id_number || '').trim();
+      const idTypeInput = String(guest?.id_type || '').trim().toLowerCase();
+      const phone = String(guest?.phone || '').trim();
+      const idType = idTypeInput === 'cccd' ? 'CCCD'
+        : idTypeInput === 'passport' ? 'PASSPORT'
+          : null;
+      if (!fullName || fullName.length > 120 || !idType) {
+        throw createError('Họ tên hoặc loại giấy tờ không hợp lệ', 400);
+      }
+      if ((idType === 'CCCD' && !/^\d{12}$/.test(idNumber))
+        || (idType === 'PASSPORT' && !/^[a-zA-Z0-9]{6,9}$/.test(idNumber))) {
+        throw createError('Số CCCD hoặc hộ chiếu không đúng định dạng', 400);
+      }
+      if (phone && !/^(?:\+?84|0)\d{9,10}$/.test(phone)) {
+        throw createError('Số điện thoại Việt Nam không hợp lệ', 400);
+      }
+      return { fullName, idNumber, idType, phone };
+    });
+
+    const booking = await Booking.findByPk(req.params.id);
+    if (!booking) throw createError('Booking not found', 404);
+    if (!(await isBookingOwner(booking, req.user.id))) {
+      throw createError('Bạn không có quyền truy cập đặt phòng này', 404);
+    }
+
+    transaction = await sequelize.transaction();
+    const lockedBooking = await Booking.findByPk(req.params.id, {
+      lock: transaction.LOCK.UPDATE,
+      transaction,
+    });
+    if (!lockedBooking || !['Confirmed', 'PreCheckedIn'].includes(lockedBooking.status)) {
+      throw createError('Đơn chưa đủ điều kiện khai báo trước', 409);
+    }
+    if (!isPreCheckInWindowOpen(lockedBooking.checkin_date)) {
+      throw createError('Chỉ có thể khai báo trong vòng 24 giờ trước ngày nhận phòng', 409);
+    }
+
+    const room = await Room.findByPk(lockedBooking.room_id, {
+      include: [{ model: RoomType, as: 'roomType', attributes: ['max_guests'] }],
+      transaction,
+    });
+    if (!room?.roomType || normalizedGuests.length > Number(room.roomType.max_guests || 1)) {
+      throw createError('Số khách vượt quá sức chứa của loại phòng đã đặt', 400);
+    }
+
+    await StayRegistration.destroy({ where: { booking_id: lockedBooking.id }, transaction });
+    for (const [index, guest] of normalizedGuests.entries()) {
+      await StayRegistration.create({
+        booking_id: lockedBooking.id,
+        booking_room_id: lockedBooking.room_id,
+        full_name: guest.fullName,
+        doc_type: guest.idType,
+        doc_number_enc: encryptIdNumber(guest.idNumber),
+        id_number_last4: guest.idNumber.slice(-4),
+        phone: guest.phone || null,
+        is_primary: index === 0,
+        registered_by: req.user.id,
+      }, { transaction });
+    }
+
+    await lockedBooking.update({
+      status: 'PreCheckedIn',
+      eta,
+      special_requests: specialRequests?.trim() || null,
+    }, { transaction });
+    await writeBookingAudit(req.user.id, 'PRE_CHECK_IN', lockedBooking.id, {
+      guest_count: normalizedGuests.length,
+    }, transaction);
+    await transaction.commit();
+
+    res.json({ success: true, data: { status: 'PreCheckedIn', short_code: lockedBooking.short_code } });
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
+};
+
+const requestCheckOut = async (req, res, next) => {
+  let transaction;
+  try {
+    const booking = await Booking.findByPk(req.params.id);
+    if (!booking) throw createError('Booking not found', 404);
+    if (!(await isBookingOwner(booking, req.user.id))) {
+      throw createError('Bạn không có quyền truy cập đặt phòng này', 404);
+    }
+    if (booking.status !== 'CheckedIn') throw createError('Đơn chưa check-in', 409);
+
+    const note = String(req.body?.note || '').trim();
+    if (note.length > 255) throw createError('Ghi chú tối đa 255 ký tự', 400);
+    if (req.body?.late_checkout != null && typeof req.body.late_checkout !== 'boolean') {
+      throw createError('Yêu cầu trả muộn không hợp lệ', 400);
+    }
+
+    transaction = await sequelize.transaction();
+    const lockedBooking = await Booking.findByPk(req.params.id, {
+      lock: transaction.LOCK.UPDATE,
+      transaction,
+    });
+    if (!lockedBooking || lockedBooking.status !== 'CheckedIn') {
+      throw createError('Đơn chưa check-in hoặc đã check-out', 409);
+    }
+
+    const requestedAt = lockedBooking.checkout_requested_at || new Date();
+    await lockedBooking.update({
+      checkout_requested_at: requestedAt,
+      checkout_request_note: note || null,
+      late_checkout_requested: req.body?.late_checkout === true,
+    }, { transaction });
+    await writeBookingAudit(req.user.id, 'CHECK_OUT_REQUEST', lockedBooking.id, {
+      late_checkout_requested: req.body?.late_checkout === true,
+      note: note || null,
+    }, transaction);
+    await transaction.commit();
+
+    res.json({ success: true, data: { status: 'CheckedIn', checkout_requested_at: requestedAt } });
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
+};
+
+const getStaffLookup = async (req, res, next) => {
+  try {
+    const query = String(req.query.q || '').trim();
+    if (query.length < 3) return res.json({ success: true, data: [] });
+    if (query.length > 100) throw createError('Từ khóa tìm kiếm quá dài', 400);
+
+    const digits = query.replace(/\D/g, '');
+    const normalizedCode = query.toUpperCase().replace(/[\s\-_/]/g, '');
+    const searchConditions = [
+      { short_code: normalizedCode },
+      { booking_code: normalizedCode },
+      { short_code: { [Op.like]: `%${normalizedCode}%` } },
+      { '$customer.full_name$': { [Op.like]: `%${query}%` } },
+      { guest_name: { [Op.like]: `%${query}%` } },
+      { booker_name: { [Op.like]: `%${query}%` } },
+      { '$customer.email$': query.toLowerCase() },
+      { booker_email: query.toLowerCase() },
+      { guest_email: query.toLowerCase() },
+      { '$room.room_number$': { [Op.like]: `%${normalizedCode}%` } },
+    ];
+    if (/^\d+$/.test(query)) searchConditions.push({ id: Number(query) });
+    if (digits.length >= 3) {
+      searchConditions.push(
+        { '$customer.phone$': { [Op.like]: `%${digits}` } },
+        { booker_phone: { [Op.like]: `%${digits}` } },
+      );
+    }
+
+    const bookings = await Booking.findAll({
+      where: {
+        status: { [Op.in]: ['Confirmed', 'PreCheckedIn', 'CheckedIn'] },
+        [Op.or]: searchConditions,
+      },
+      attributes: [
+        'id', 'booking_code', 'short_code', 'status', 'checkin_date', 'checkout_date',
+        'num_guests', 'checkout_requested_at',
+      ],
+      include: [
+        { model: Customer, as: 'customer', attributes: ['full_name', 'email', 'phone'] },
+        {
+          model: Room,
+          as: 'room',
+          attributes: ['room_number'],
+          include: [{ model: RoomType, as: 'roomType', attributes: ['name'] }],
+        },
+      ],
+      order: [['checkin_date', 'ASC']],
+      limit: 20,
+    });
+
+    res.json({
+      success: true,
+      data: bookings.map((booking) => {
+        const phone = booking.customer?.phone || booking.booker_phone || '';
+        return {
+          id: booking.id,
+          booking_code: booking.booking_code,
+          short_code: booking.short_code,
+          status: booking.status,
+          checkin_date: booking.checkin_date,
+          checkout_date: booking.checkout_date,
+          guest_name: booking.guest_name || booking.customer?.full_name,
+          room_type: booking.room?.roomType?.name || null,
+          room_number: booking.room?.room_number || null,
+          phone_last4: phone.slice(-4),
+        };
+      }),
+    });
+  } catch (err) { next(err); }
+};
+
+const getStaffBookingDetails = async (req, res, next) => {
+  try {
+    const booking = await Booking.findByPk(req.params.id, {
+      attributes: [
+        'id', 'booking_code', 'short_code', 'status', 'checkin_date', 'checkout_date',
+        'num_guests', 'eta', 'special_requests', 'checkout_requested_at',
+        'checkout_request_note', 'late_checkout_requested', 'room_id',
+      ],
+      include: [
+        { model: Customer, as: 'customer', attributes: ['full_name', 'email', 'phone'] },
+        {
+          model: Room,
+          as: 'room',
+          attributes: ['id', 'room_number'],
+          include: [{ model: RoomType, as: 'roomType', attributes: ['id', 'name', 'max_guests'] }],
+        },
+        {
+          model: StayRegistration,
+          as: 'stayRegistrations',
+          attributes: ['id', 'full_name', 'doc_type', 'id_number_last4', 'phone', 'is_primary'],
+        },
+      ],
+    });
+    if (!booking) throw createError('Booking not found', 404);
+    res.json({
+      success: true,
+      data: {
+        ...booking.toJSON(),
+        stayRegistrations: (booking.stayRegistrations || []).map((guest) => ({
+          id: guest.id,
+          full_name: guest.full_name,
+          doc_type: guest.doc_type,
+          id_number_masked: guest.id_number_last4 ? `****${guest.id_number_last4}` : '****',
+          phone: guest.phone,
+          is_primary: guest.is_primary,
+          can_reveal: Boolean(guest.id_number_last4),
+        })),
+      },
+    });
+  } catch (err) { next(err); }
+};
+
+const getStaffAvailableRooms = async (req, res, next) => {
+  try {
+    const booking = await Booking.findByPk(req.params.id, {
+      attributes: ['id', 'room_id', 'hotel_branch_id'],
+      include: [{ model: Room, as: 'room', attributes: ['room_type_id'] }],
+    });
+    if (!booking) throw createError('Booking not found', 404);
+
+    const rooms = await Room.findAll({
+      where: {
+        room_type_id: booking.room?.room_type_id || -1,
+        hotel_branch_id: booking.hotel_branch_id,
+        is_active: true,
+        [Op.or]: [
+          { status: 'Available' },
+          { id: booking.room_id, status: 'Reserved' },
+        ],
+      },
+      attributes: ['id', 'room_number', 'floor', 'status'],
+      include: [{ model: RoomType, as: 'roomType', attributes: ['name'] }],
+      order: [['room_number', 'ASC']],
+    });
+    res.json({ success: true, data: rooms });
+  } catch (err) { next(err); }
+};
+
+const revealGuestId = async (req, res, next) => {
+  try {
+    const bookingId = Number(req.params.id);
+    const guestId = Number(req.body?.guest_id);
+    if (!Number.isInteger(bookingId) || !Number.isInteger(guestId)) {
+      throw createError('Booking hoặc khách lưu trú không hợp lệ', 400);
+    }
+    const guest = await StayRegistration.findOne({
+      where: { id: guestId, booking_id: bookingId },
+      attributes: ['id', 'doc_number_enc', 'id_number_last4'],
+    });
+    if (!guest) throw createError('Không tìm thấy khách lưu trú', 404);
+    if (!guest.id_number_last4) {
+      throw createError('Giấy tờ cũ cần được khai báo lại để bảo đảm an toàn', 409);
+    }
+
+    await writeBookingAudit(req.user.id, 'VIEW_GUEST_ID', bookingId, { guest_id: guest.id });
+    res.json({ success: true, data: { id_number: decryptIdNumber(guest.doc_number_enc) } });
   } catch (err) { next(err); }
 };
 
@@ -311,7 +703,7 @@ const createBooking = async (req, res, next) => {
     const conflict = await Booking.findOne({
       where: {
         room_id: resolvedRoomId,
-        status: { [Op.in]: ['Pending','Confirmed','CheckedIn'] },
+        status: { [Op.in]: ['Pending','Confirmed','PreCheckedIn','CheckedIn'] },
         checkin_date: { [Op.lt]: checkout_date },
         checkout_date: { [Op.gt]: checkin_date },
       },
@@ -334,6 +726,7 @@ const createBooking = async (req, res, next) => {
     const pricePerNight = parseFloat(room.roomType?.base_price ?? 0) || 0;
     const roomPriceTotal = pricePerNight * nights;
     const bookingCode = generateBookingCode();
+    const shortCode = await generateUniqueShortCode(transaction);
     const policySnapshot = {
       checkInDate: checkin_date,
       checkOutDate: checkout_date,
@@ -349,6 +742,7 @@ const createBooking = async (req, res, next) => {
       hotel_branch_id: hotel_branch_id || room.hotel_branch_id,
       room_id: resolvedRoomId,
       booking_code: bookingCode,
+      short_code: shortCode,
       booker_name: normalizedBookerName,
       booker_email: normalizedBookerEmail,
       booker_phone: normalizedBookerPhone,
@@ -366,7 +760,25 @@ const createBooking = async (req, res, next) => {
       booking_source: req.user?.role?.name === 'Customer' ? 'Web' : 'Staff',
     };
 
-    const booking = await safeModelCreate(Booking, bookingPayload, { transaction });
+    let booking;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        booking = await safeModelCreate(Booking, bookingPayload, { transaction });
+        if (!booking?.short_code) {
+          throw createError(
+            'Cần áp dụng migration check-in mới trước khi tạo đặt phòng',
+            503,
+            'CHECKIN_MIGRATION_REQUIRED'
+          );
+        }
+        break;
+      } catch (error) {
+        const duplicateShortCode = error.name === 'SequelizeUniqueConstraintError'
+          && error.errors?.some((item) => item.path === 'short_code');
+        if (!duplicateShortCode || attempt === 4) throw error;
+        bookingPayload.short_code = await generateUniqueShortCode(transaction);
+      }
+    }
 
     const qrToken = generateQrToken();
     const qrValidFrom = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
@@ -452,7 +864,7 @@ const resendBookingConfirmation = async (req, res, next) => {
     const booking = await Booking.findOne({
       where: {
         booking_code: bookingCode,
-        status: { [Op.in]: ['Pending', 'Confirmed', 'CheckedIn'] },
+        status: { [Op.in]: ['Pending', 'Confirmed', 'PreCheckedIn', 'CheckedIn'] },
         [Op.or]: [{ guest_email: email }, { booker_email: email }],
       },
       include: [{ model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] }],
@@ -554,7 +966,13 @@ const lookupBooking = async (req, res, next) => {
 
     if (!booking && bookingCode) {
       booking = await Booking.findOne({
-        where: { booking_code: String(bookingCode).toUpperCase() },
+        where: {
+          [Op.or]: [
+            { booking_code: String(bookingCode).toUpperCase() },
+            { short_code: String(bookingCode).toUpperCase().replace(/\s+/g, '') },
+          ],
+          status: { [Op.in]: ['Confirmed', 'PreCheckedIn', 'CheckedIn'] },
+        },
         include: [
           { model: Customer, as: 'customer' },
           { model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] },
@@ -584,6 +1002,9 @@ const lookupBooking = async (req, res, next) => {
     }
 
     if (!booking) throw createError('Không tìm thấy booking phù hợp', 404);
+    if (!['Confirmed', 'PreCheckedIn', 'CheckedIn'].includes(booking.status)) {
+      throw createError('Không tìm thấy booking đang hoạt động', 404);
+    }
 
     await logAudit(req.user?.id || 0, 'LOOKUP', 'booking', booking.id, {
       source: qrToken ? 'qrToken' : bookingCode ? 'bookingCode' : 'guestNamePhone',
@@ -595,8 +1016,9 @@ const lookupBooking = async (req, res, next) => {
       data: {
         bookingId: booking.id,
         bookingCode: booking.booking_code,
+        shortCode: booking.short_code,
         guestName: booking.guest_name || booking.customer?.full_name,
-        phone: booking.customer?.phone || booking.booker_phone,
+        phoneLast4: (booking.customer?.phone || booking.booker_phone || '').slice(-4),
         status: booking.status,
         checkInDate: booking.checkin_date,
         checkOutDate: booking.checkout_date,
@@ -608,9 +1030,9 @@ const lookupBooking = async (req, res, next) => {
 
 const getArrivals = async (req, res, next) => {
   try {
-    const targetDate = req.query.date || new Date().toISOString().slice(0, 10);
+    const targetDate = req.query.date || getVietnamDate();
     const bookings = await Booking.findAll({
-      where: { status: 'Confirmed', checkin_date: targetDate },
+      where: { status: { [Op.in]: ['Confirmed', 'PreCheckedIn'] }, checkin_date: targetDate },
       include: [
         { model: Customer, as: 'customer', attributes: ['id','full_name','email','phone'] },
         { model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] },
@@ -624,10 +1046,12 @@ const getArrivals = async (req, res, next) => {
       data: bookings.map((booking) => ({
         id: booking.id,
         bookingCode: booking.booking_code,
+        shortCode: booking.short_code,
         guestName: booking.guest_name || booking.customer?.full_name,
         roomType: booking.room?.roomType?.name || null,
         roomNumber: booking.room?.room_number || null,
         status: booking.status,
+        phoneLast4: (booking.customer?.phone || booking.booker_phone || '').slice(-4),
         paidAmount: booking.paid_amount ?? 0,
         roomAssigned: Boolean(booking.room_id),
       })),
@@ -645,25 +1069,45 @@ const staffCheckIn = async (req, res, next) => {
       return res.json(lookupIdempotency.get(cacheKey));
     }
 
-    const { rooms = [], guests = [], collectPayment = {} } = req.body || {};
+    const { rooms = [], guests = [], collectPayment = {}, id_verified: idVerified } = req.body || {};
     const booking = await Booking.findByPk(bookingId, {
       include: [
         { model: Customer, as: 'customer' },
-        { model: Room, as: 'room' },
+        { model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] },
       ],
     });
 
     if (!booking) throw createError('Booking not found', 404);
-    if (booking.status !== 'Confirmed') throw createError(`Invalid status: ${booking.status}`, 400);
-
-    const targetRoom = Array.isArray(rooms) && rooms[0] ? await Room.findByPk(rooms[0].roomId) : booking.room;
-    if (!targetRoom) throw createError('ROOM_NOT_AVAILABLE', 400);
-    if (targetRoom.status === 'Occupied' || targetRoom.status === 'Maintenance' || targetRoom.status === 'Cleaning') {
-      throw createError('ROOM_NOT_AVAILABLE', 400);
+    if (!['Confirmed', 'PreCheckedIn'].includes(booking.status)) {
+      throw createError(`Invalid status: ${booking.status}`, 409);
+    }
+    if (idVerified !== true) {
+      throw createError('Cần xác nhận đã đối chiếu giấy tờ gốc', 400, 'ID_VERIFICATION_REQUIRED');
     }
 
+    const targetRoomId = req.body?.room_id || (Array.isArray(rooms) && rooms[0]?.roomId) || booking.room_id;
+    const targetRoom = await Room.findByPk(targetRoomId);
+    if (!targetRoom) throw createError('ROOM_NOT_AVAILABLE', 400);
+
     const normalizedGuests = Array.isArray(guests) ? guests : [];
-    if (!normalizedGuests.length) throw createError('GUEST_DOC_REQUIRED', 400);
+    const preregisteredGuests = await StayRegistration.findAll({
+      where: { booking_id: booking.id },
+      order: [['id', 'ASC']],
+    });
+    const hasEncryptedRegistrations = preregisteredGuests.length > 0
+      && preregisteredGuests.every((guest) => Boolean(guest.id_number_last4));
+    const checkinGuests = normalizedGuests.length ? normalizedGuests : hasEncryptedRegistrations
+      ? preregisteredGuests.map((guest) => ({
+        fullName: guest.full_name,
+        docNumber: decryptIdNumber(guest.doc_number_enc),
+        docType: guest.doc_type,
+        phone: guest.phone,
+      }))
+      : [];
+    if (!checkinGuests.length) throw createError('GUEST_DOC_REQUIRED', 400);
+    if (checkinGuests.length > Number(booking.room?.roomType?.max_guests || 1)) {
+      throw createError('Số khách vượt quá sức chứa của loại phòng đã đặt', 400);
+    }
 
     const requiredAmount = Number(collectPayment.amount || 0);
     if (requiredAmount > 0 && Number(booking.paid_amount || 0) + requiredAmount < Number(booking.room_price_total || 0)) {
@@ -681,29 +1125,65 @@ const staffCheckIn = async (req, res, next) => {
         transaction,
       });
 
-      if (!lockedBooking || lockedBooking.status !== 'Confirmed') throw createError('INVALID_STATUS', 400);
-      if (!lockedRoom || ['Occupied','Maintenance','Cleaning'].includes(lockedRoom.status)) {
+      if (!lockedBooking || !['Confirmed', 'PreCheckedIn'].includes(lockedBooking.status)) {
+        throw createError('INVALID_STATUS', 409);
+      }
+      const currentBookingRoom = lockedRoom?.id === lockedBooking.room_id;
+      if (!lockedRoom
+        || !lockedRoom.is_active
+        || lockedRoom.room_type_id !== booking.room?.room_type_id
+        || lockedRoom.hotel_branch_id !== booking.hotel_branch_id
+        || !(lockedRoom.status === 'Available' || (currentBookingRoom && lockedRoom.status === 'Reserved'))) {
         throw createError('ROOM_NOT_AVAILABLE', 400);
       }
 
-      for (const guest of normalizedGuests) {
-        const docNumber = String(guest.docNumber || '').trim();
-        if (!docNumber && !guest.exceptionReason) {
-          throw createError('GUEST_DOC_REQUIRED', 400);
+      if (lockedBooking.room_id !== lockedRoom.id) {
+        const previousRoom = await Room.findByPk(lockedBooking.room_id, {
+          lock: transaction.LOCK.UPDATE,
+          transaction,
+        });
+        if (previousRoom?.status === 'Reserved') {
+          const otherReservation = await Booking.findOne({
+            where: {
+              id: { [Op.ne]: lockedBooking.id },
+              room_id: previousRoom.id,
+              status: { [Op.in]: ['Pending', 'Confirmed', 'PreCheckedIn', 'CheckedIn'] },
+            },
+            attributes: ['id'],
+            transaction,
+          });
+          if (!otherReservation) await previousRoom.update({ status: 'Available' }, { transaction });
         }
-        const docNumberEncrypted = Buffer.from(docNumber || '').toString('base64');
-        const docNumberIdx = crypto.createHmac('sha256', process.env.DOC_HASH_SECRET || 'hotel-doc-secret')
-          .update(docNumber || '')
-          .digest('hex');
+      }
+
+      await StayRegistration.destroy({ where: { booking_id: lockedBooking.id }, transaction });
+      for (const guest of checkinGuests) {
+        const fullName = String(guest.fullName || lockedBooking.guest_name || lockedBooking.customer?.full_name || '').trim();
+        const docNumber = String(guest.docNumber || '').trim();
+        const docType = String(guest.docType || 'CCCD').toUpperCase();
+        const phone = String(guest.phone || '').trim();
+        if (!fullName || fullName.length > 100 || !['CCCD', 'PASSPORT'].includes(docType)) {
+          throw createError('Họ tên hoặc loại giấy tờ không hợp lệ', 400);
+        }
+        if ((docType === 'CCCD' && !/^\d{12}$/.test(docNumber))
+          || (docType === 'PASSPORT' && !/^[a-zA-Z0-9]{6,9}$/.test(docNumber))) {
+          throw createError('Số CCCD hoặc hộ chiếu không đúng định dạng', 400);
+        }
+        if (phone && !/^(?:\+?84|0)\d{9,10}$/.test(phone)) {
+          throw createError('Số điện thoại Việt Nam không hợp lệ', 400);
+        }
+        const docNumberEncrypted = encryptIdNumber(docNumber);
 
         await StayRegistration.create({
           booking_id: lockedBooking.id,
-          booking_room_id: Number(guest.bookingRoomId || rooms[0]?.bookingRoomId || 0),
-          full_name: guest.fullName || lockedBooking.guest_name || lockedBooking.customer?.full_name,
+          booking_room_id: lockedRoom.id,
+          full_name: fullName,
           nationality: guest.nationality || 'VN',
-          doc_type: guest.docType || 'CCCD',
+          doc_type: docType,
           doc_number_enc: docNumberEncrypted,
-          doc_number_idx: docNumberIdx,
+          id_number_last4: docNumber.slice(-4),
+          phone: phone || null,
+          is_primary: checkinGuests.indexOf(guest) === 0,
           exception_reason: guest.exceptionReason || null,
           registered_by: req.user.id,
         }, { transaction });
@@ -713,19 +1193,36 @@ const staffCheckIn = async (req, res, next) => {
       await lockedBooking.update({
         status: 'CheckedIn',
         actual_checkin: new Date(),
+        checked_in_by: req.user.id,
+        room_id: lockedRoom.id,
         paid_amount: Number(lockedBooking.paid_amount || 0) + Number(collectPayment.amount || 0),
       }, { transaction });
+      const invoiceExists = await Invoice.findOne({
+        where: { booking_id: lockedBooking.id },
+        attributes: ['id'],
+        transaction,
+      });
+      if (!invoiceExists) {
+        await Invoice.create({
+          booking_id: lockedBooking.id,
+          hotel_branch_id: lockedBooking.hotel_branch_id || lockedRoom.hotel_branch_id,
+          invoice_number: `INV-${new Date().getFullYear()}-${String(lockedBooking.id).padStart(5, '0')}`,
+          customer_id: lockedBooking.customer_id,
+          room_charge: Number(lockedBooking.room_price_total || 0),
+          status: 'Draft',
+        }, { transaction });
+      }
 
       await BookingQRToken.update({ used_at: new Date() }, {
         where: { booking_id: lockedBooking.id, used_at: null },
         transaction,
       });
 
-      await logAudit(req.user.id, 'CHECK_IN', 'booking', lockedBooking.id, {
+      await writeBookingAudit(req.user.id, 'CHECK_IN', lockedBooking.id, {
         roomId: lockedRoom.id,
-        guestCount: normalizedGuests.length,
+        guestCount: checkinGuests.length,
         collectedAmount: Number(collectPayment.amount || 0),
-      });
+      }, transaction);
 
       const response = {
         success: true,
@@ -733,11 +1230,15 @@ const staffCheckIn = async (req, res, next) => {
         data: { bookingId: lockedBooking.id, status: 'CheckedIn', roomId: lockedRoom.id },
       };
 
+      await transaction.commit();
       if (cacheKey) {
         lookupIdempotency.set(cacheKey, response);
       }
-
-      await transaction.commit();
+      req.io?.emit('checkin:completed', {
+        bookingId: lockedBooking.id,
+        room_number: lockedRoom.room_number,
+        customer_name: lockedBooking.guest_name || lockedBooking.customer?.full_name,
+      });
       res.status(200).json(response);
     } catch (innerErr) {
       await transaction.rollback();
@@ -755,16 +1256,42 @@ const getMyBookings = async (req, res, next) => {
 
     const bookings = await Booking.findAll({
       where: { customer_id: customerProfile.id },
-      include: [{ model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] }],
+        include: [
+          { model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] },
+          {
+            model: StayRegistration,
+            as: 'stayRegistrations',
+            attributes: ['id', 'full_name', 'doc_type', 'id_number_last4', 'phone', 'is_primary'],
+          },
+          {
+            model: Invoice,
+            as: 'invoice',
+            attributes: ['invoice_number', 'total_amount', 'status', 'issued_at'],
+          },
+        ],
       order: [['booking_date', 'DESC']],
     });
-    res.json({ success: true, data: bookings });
+    res.json({
+      success: true,
+      data: bookings.map((booking) => ({
+        ...booking.toJSON(),
+        can_pre_checkin: ['Confirmed', 'PreCheckedIn'].includes(booking.status)
+          && isPreCheckInWindowOpen(booking.checkin_date),
+      })),
+    });
   } catch (err) { next(err); }
 };
 
 module.exports = {
   getAllBookings,
   getBookingById,
+  getCheckinInfo,
+  preCheckIn,
+  requestCheckOut,
+  getStaffLookup,
+  getStaffBookingDetails,
+  getStaffAvailableRooms,
+  revealGuestId,
   createBooking,
   resendBookingConfirmation,
   confirmBooking,

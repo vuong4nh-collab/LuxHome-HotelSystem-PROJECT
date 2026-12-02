@@ -6,7 +6,6 @@ import BookingFlow from './components/BookingFlow.jsx';
 import TripCartDrawer from './components/TripCartDrawer.jsx';
 import UnifiedCheckoutModal from './components/UnifiedCheckoutModal.jsx';
 import OrdersTab from './components/OrdersTab.jsx';
-import CheckInTab from './components/CheckInTab.jsx';
 import AccountTab from './components/AccountTab.jsx';
 import TourSection from './components/TourSection.jsx';
 import CarSection from './components/CarSection.jsx';
@@ -19,6 +18,14 @@ const getDateInputValue = (offsetDays = 0, fromDate = new Date()) => {
   const date = new Date(fromDate);
   date.setDate(date.getDate() + offsetDays);
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+};
+
+const formatDateInput = (value) => {
+  if (!value) return '—';
+  const date = new Date(`${String(value).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
 
 const handlePopularDestination = (destination) => {
@@ -146,7 +153,10 @@ export default function App() {
     phone: '',
     password: '',
     confirmPassword: '',
+    otp: '',
   });
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpNotice, setOtpNotice] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [activeTab, setActiveTab] = useState(() =>
@@ -160,8 +170,8 @@ export default function App() {
   const [applyingServiceWorkerUpdate, setApplyingServiceWorkerUpdate] = useState(false);
   const waitingServiceWorkerRef = useRef(null);
   const applyingServiceWorkerUpdateRef = useRef(false);
-  const [checkInSubTab, setCheckInSubTab] = useState('online');
-  const [checkInTargetId, setCheckInTargetId] = useState(null);
+  const [upcomingHotelBookingId, setUpcomingHotelBookingId] = useState(null);
+  const [upcomingHotelBooking, setUpcomingHotelBooking] = useState(null);
   const [conciergeOpen, setConciergeOpen] = useState(false);
   const [homeNotice, setHomeNotice] = useState('');
   const [showBookingModal, setShowBookingModal] = useState(null);
@@ -529,6 +539,41 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
+    if (!user) {
+      setUpcomingHotelBooking(null);
+      setUpcomingHotelBookingId(null);
+      return;
+    }
+
+    let active = true;
+    api.get('/bookings/my')
+      .then(({ data }) => {
+        if (!active) return;
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const end = new Date(today);
+        end.setDate(end.getDate() + 7);
+        const booking = (data?.data || [])
+          .filter((item) => ['Confirmed', 'PreCheckedIn', 'CheckedIn'].includes(item.status))
+          .filter((item) => {
+            const checkIn = new Date(`${item.checkin_date}T00:00:00`);
+            return !Number.isNaN(checkIn.getTime()) && checkIn >= today && checkIn <= end;
+          })
+          .sort((a, b) => String(a.checkin_date).localeCompare(String(b.checkin_date)))[0];
+        setUpcomingHotelBooking(booking || null);
+        setUpcomingHotelBookingId(booking?.id || null);
+      })
+      .catch(() => {
+        if (active) {
+          setUpcomingHotelBooking(null);
+          setUpcomingHotelBookingId(null);
+        }
+      });
+
+    return () => { active = false; };
+  }, [user]);
+
+  useEffect(() => {
     if (!homeNotice) return undefined;
     const timeout = window.setTimeout(() => setHomeNotice(''), 3200);
     return () => window.clearTimeout(timeout);
@@ -618,6 +663,45 @@ export default function App() {
   const handleAuthSubmit = async (event) => {
     event.preventDefault();
     setAuthError('');
+    setOtpNotice('');
+
+    if (authMode === 'otp') {
+      setAuthLoading(true);
+      try {
+        if (!otpSent) {
+          const { data } = await api.post('/auth/otp/request', {
+            email: authForm.email.trim(),
+          });
+          setOtpSent(true);
+          const devHint = data?.devOtp ? ` (Mã test dev: ${data.devOtp})` : '';
+          setOtpNotice((data?.message || 'Mã OTP 6 số đã được gửi tới email của bạn.') + devHint);
+        } else {
+          const { data } = await api.post('/auth/otp/verify', {
+            email: authForm.email.trim(),
+            otp: authForm.otp.trim(),
+          });
+          const authUser = data?.data?.user;
+          if (!authUser?.id) throw new Error('Phản hồi xác thực OTP không hợp lệ.');
+          persistAuth(authUser);
+          setAuthModalOpen(false);
+          setOtpSent(false);
+          setOtpNotice('');
+          setAuthForm({
+            full_name: '',
+            email: '',
+            phone: '',
+            password: '',
+            confirmPassword: '',
+            otp: '',
+          });
+        }
+      } catch (error) {
+        setAuthError(error.response?.data?.message || error.message || 'Xác thực OTP không thành công.');
+      } finally {
+        setAuthLoading(false);
+      }
+      return;
+    }
 
     if (authMode === 'register' && authForm.password !== authForm.confirmPassword) {
       setAuthError('Mật khẩu xác nhận không khớp.');
@@ -661,6 +745,7 @@ export default function App() {
         phone: '',
         password: '',
         confirmPassword: '',
+        otp: '',
       });
     } catch (error) {
       setAuthError(error.response?.data?.message || error.message || 'Đăng nhập không thành công.');
@@ -856,7 +941,6 @@ export default function App() {
 
   const activeNavTab = ['explore', 'hotel', 'hotel-results', 'hotel-detail', 'tour', 'car'].includes(activeTab) ? 'home'
     : activeTab === 'orders' ? 'orders'
-    : activeTab === 'checkin' ? 'checkin'
     : activeTab === 'account' ? 'account'
     : 'home';
   const isHotelFlow = ['hotel', 'hotel-results', 'hotel-detail'].includes(activeTab);
@@ -869,8 +953,23 @@ export default function App() {
 
   const requestLogin = () => {
     setAuthMode('login');
+    setOtpSent(false);
+    setOtpNotice('');
     setAuthModalOpen(true);
     setAuthError('');
+  };
+
+  const requestOtpLogin = (prefillEmail = '') => {
+    setAuthMode('otp');
+    setOtpSent(false);
+    setOtpNotice('');
+    setAuthError('');
+    setAuthForm((prev) => ({
+      ...prev,
+      email: prefillEmail || prev.email,
+      otp: '',
+    }));
+    setAuthModalOpen(true);
   };
 
   const appHeader = !isHotelFlow ? (
@@ -896,7 +995,6 @@ export default function App() {
               <ShoppingBag size={15} aria-hidden="true" /> {tripItems.length}
             </button>
           )}
-          <button type="button" className="header-logout-btn" onClick={handleLogout}>Đăng xuất</button>
         </div>
       ) : (
         <div className="header-user-wrap">
@@ -975,6 +1073,26 @@ export default function App() {
           </div>
 
           {homeNotice && <div className="home-notice" role="status">{homeNotice}</div>}
+
+          {upcomingHotelBooking && (
+            <button
+              type="button"
+              className="upcoming-stay-card"
+              onClick={() => {
+                setUpcomingHotelBookingId(upcomingHotelBooking.id);
+                setActiveTab('orders');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            >
+              <span className="upcoming-stay-icon"><CalendarDays size={20} aria-hidden="true" /></span>
+              <span className="upcoming-stay-copy">
+                <small>KỲ NGHỈ SẮP TỚI</small>
+                <strong>{upcomingHotelBooking.room?.roomType?.name || 'Khách sạn'} · Nhận phòng {formatDateInput(upcomingHotelBooking.checkin_date)}</strong>
+                <span>Xem thông tin nhận phòng</span>
+              </span>
+              <ArrowRight size={18} aria-hidden="true" />
+            </button>
+          )}
 
           <section className="home-search-section" aria-labelledby="home-search-title">
             <div className="home-search-heading">
@@ -1163,9 +1281,10 @@ export default function App() {
       {activeTab === 'tour' && (
         <main className="travel-page-shell">
           <TourSection
+            user={user}
             topHeader={appHeader}
-            onAddToCart={(item) => handleAddTripItem(item, 'add')}
-            onDirectCheckout={(item) => handleAddTripItem(item, 'checkout')}
+            onRequestOtpLogin={(email) => requestOtpLogin(email)}
+            onViewOrders={() => setActiveTab('orders')}
           />
         </main>
       )}
@@ -1173,9 +1292,10 @@ export default function App() {
       {activeTab === 'car' && (
         <main className="travel-page-shell">
           <CarSection
+            user={user}
             topHeader={appHeader}
-            onAddToCart={(item) => handleAddTripItem(item, 'add')}
-            onDirectCheckout={(item) => handleAddTripItem(item, 'checkout')}
+            onRequestOtpLogin={(email) => requestOtpLogin(email)}
+            onViewOrders={() => setActiveTab('orders')}
           />
         </main>
       )}
@@ -1526,59 +1646,12 @@ export default function App() {
           <OrdersTab
             user={user}
             localBookings={myBookings}
-            onGoToCheckIn={(booking) => {
-              setCheckInTargetId(booking.id);
-              setCheckInSubTab('online');
-              setActiveTab('checkin');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onGoToQR={(booking) => {
-              setCheckInTargetId(booking.id);
-              setCheckInSubTab('qr');
-              setActiveTab('checkin');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onGoToCheckout={(booking) => {
-              setCheckInTargetId(booking.id);
-              setCheckInSubTab('checkout');
-              setActiveTab('checkin');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onBookAgain={() => {
-              setActiveTab('explore');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onRequireAuth={requestLogin}
+            initialHotelBookingId={upcomingHotelBookingId}
           />
         ) : (
           <AuthRequiredScreen
             title="Đăng nhập để xem đơn hàng"
             description="Đăng nhập để theo dõi đặt phòng, tour và các dịch vụ của bạn."
-            onLoginRequest={requestLogin}
-          />
-        )
-      )}
-
-      {/* TAB 3: CHECK-IN */}
-      {activeTab === 'checkin' && (
-        user ? (
-          <CheckInTab
-            user={user}
-            localBookings={myBookings}
-            initialSubTab={checkInSubTab}
-            targetBookingId={checkInTargetId}
-            onBookingUpdated={(updated) => {
-              setMyBookings(prev => prev.map(b => b.id === updated.id ? { ...b, ...updated } : b));
-            }}
-            onExploreMore={() => {
-              setActiveTab('explore');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
-        ) : (
-          <AuthRequiredScreen
-            title="Đăng nhập để làm thủ tục nhận phòng"
-            description="Đăng nhập để xem đặt phòng và sử dụng các tiện ích check-in, check-out."
             onLoginRequest={requestLogin}
           />
         )
@@ -1711,6 +1784,7 @@ export default function App() {
           onOpenChange={setConciergeOpen}
           bookingContext={conciergeBookingContext}
           onSuggestedAction={handleConciergeAction}
+          compact={activeTab === 'orders'}
         />
       )}
 
@@ -1730,14 +1804,21 @@ export default function App() {
               <button
                 type="button"
                 className={authMode === 'login' ? 'active' : ''}
-                onClick={() => setAuthMode('login')}
+                onClick={() => { setAuthMode('login'); setAuthError(''); setOtpNotice(''); }}
               >
                 Đăng nhập
               </button>
               <button
                 type="button"
+                className={authMode === 'otp' ? 'active' : ''}
+                onClick={() => { setAuthMode('otp'); setAuthError(''); setOtpNotice(''); }}
+              >
+                OTP Email
+              </button>
+              <button
+                type="button"
                 className={authMode === 'register' ? 'active' : ''}
-                onClick={() => setAuthMode('register')}
+                onClick={() => { setAuthMode('register'); setAuthError(''); setOtpNotice(''); }}
               >
                 Đăng ký
               </button>
@@ -1767,8 +1848,26 @@ export default function App() {
                   value={authForm.email}
                   onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
                   required
+                  disabled={authMode === 'otp' && otpSent}
                 />
               </label>
+
+              {authMode === 'otp' && otpSent && (
+                <label className="auth-field">
+                  <span>Mã OTP (6 chữ số)</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    pattern="\d{6}"
+                    className="auth-input"
+                    placeholder="123456"
+                    value={authForm.otp}
+                    onChange={(e) => setAuthForm({ ...authForm, otp: e.target.value.replace(/\D/g, '') })}
+                    required
+                  />
+                </label>
+              )}
 
               {authMode === 'register' && (
                 <label className="auth-field">
@@ -1784,17 +1883,19 @@ export default function App() {
                 </label>
               )}
 
-              <label className="auth-field">
-                <span>Mật khẩu</span>
-                <input
-                  type="password"
-                  className="auth-input"
-                  placeholder="••••••••"
-                  value={authForm.password}
-                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                  required
-                />
-              </label>
+              {authMode !== 'otp' && (
+                <label className="auth-field">
+                  <span>Mật khẩu</span>
+                  <input
+                    type="password"
+                    className="auth-input"
+                    placeholder="••••••••"
+                    value={authForm.password}
+                    onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                    required
+                  />
+                </label>
+              )}
 
               {authMode === 'register' && (
                 <label className="auth-field">
@@ -1810,11 +1911,33 @@ export default function App() {
                 </label>
               )}
 
+              {otpNotice && (
+                <div className="save-success-alert" style={{ marginBottom: 10 }}>
+                  {otpNotice}
+                </div>
+              )}
+
               {authError && <div className="auth-error">{authError}</div>}
 
               <button type="submit" className="auth-submit" disabled={authLoading}>
-                {authLoading ? 'Đang xử lý...' : authMode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}
+                {authLoading
+                  ? 'Đang xử lý...'
+                  : authMode === 'otp'
+                    ? (otpSent ? 'Xác nhận OTP' : 'Gửi mã OTP về email')
+                    : authMode === 'login'
+                      ? 'Đăng nhập'
+                      : 'Tạo tài khoản'}
               </button>
+
+              {authMode === 'otp' && otpSent && (
+                <button
+                  type="button"
+                  style={{ marginTop: 8, background: 'none', border: 'none', color: 'var(--brand-primary)', cursor: 'pointer', fontSize: 13 }}
+                  onClick={() => { setOtpSent(false); setOtpNotice(''); setAuthError(''); setAuthForm((prev) => ({ ...prev, otp: '' })); }}
+                >
+                  Đổi email hoặc gửi lại mã OTP
+                </button>
+              )}
             </form>
           </div>
         </AccessibleDialog>
@@ -1826,9 +1949,6 @@ export default function App() {
         </button>
         <button type="button" className={`tab ${activeNavTab === 'orders' ? 'active' : ''}`} onClick={() => selectNavTab('orders')} aria-current={activeNavTab === 'orders' ? 'page' : undefined}>
           <ClipboardList aria-hidden="true" /><span>Đơn hàng</span>
-        </button>
-        <button type="button" className={`tab ${activeNavTab === 'checkin' ? 'active' : ''}`} onClick={() => selectNavTab('checkin')} aria-current={activeNavTab === 'checkin' ? 'page' : undefined}>
-          <KeyRound aria-hidden="true" /><span>Check-in</span>
         </button>
         <button type="button" className={`tab ${activeNavTab === 'account' ? 'active' : ''}`} onClick={() => selectNavTab('account')} aria-current={activeNavTab === 'account' ? 'page' : undefined}>
           <UserRound aria-hidden="true" /><span>Tài khoản</span>

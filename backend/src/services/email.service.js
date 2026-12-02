@@ -136,6 +136,30 @@ const sendBookingConfirmation = async ({
   });
 };
 
+const sendCheckoutInvoice = async ({
+  to, name, bookingCode, invoiceNumber, roomNumber, totalAmount,
+}) => {
+  const safeName = escapeHtml(name || 'Quý khách');
+  const safeBookingCode = escapeHtml(bookingCode);
+  const safeInvoiceNumber = escapeHtml(invoiceNumber);
+  const safeRoomNumber = escapeHtml(roomNumber);
+  const amount = formatAmount(totalAmount);
+
+  return sendEmail({
+    to,
+    subject: `Hóa đơn trả phòng ${invoiceNumber}`,
+    text: [
+      `Xin chào ${name || 'Quý khách'},`,
+      `Hóa đơn ${invoiceNumber} cho đặt phòng ${bookingCode} đã được phát hành.`,
+      `Phòng: ${roomNumber}`,
+      `Tổng thanh toán: ${amount}.`,
+    ].join('\n'),
+    html: `<p>Xin chào ${safeName},</p>` +
+      `<p>Hóa đơn <strong>${safeInvoiceNumber}</strong> cho đặt phòng <strong>${safeBookingCode}</strong> đã được phát hành.</p>` +
+      `<p>Phòng: <strong>${safeRoomNumber}</strong></p><p>Tổng thanh toán: <strong>${escapeHtml(amount)}</strong></p>`,
+  });
+};
+
 const sendPaymentConfirmation = async ({ to, name, reference, amount }) => {
   const safeName = escapeHtml(name || 'Quý khách');
   const safeReference = escapeHtml(reference);
@@ -153,9 +177,124 @@ const sendPaymentConfirmation = async ({ to, name, reference, amount }) => {
   });
 };
 
+const sendOtpEmail = async ({ to, name, otp, expiresMinutes = 10 }) => {
+  const safeName = escapeHtml(name || 'Quý khách');
+  const safeOtp = escapeHtml(otp);
+
+  return sendEmail({
+    to,
+    subject: `Mã OTP đăng nhập LuxHome: ${otp}`,
+    text: [
+      `Xin chào ${name || 'Quý khách'},`,
+      `Mã xác thực OTP đăng nhập LuxHome của bạn là: ${otp}`,
+      `Mã có hiệu lực trong ${expiresMinutes} phút và chỉ sử dụng một lần.`,
+      `Nếu bạn không yêu cầu mã này, vui lòng bỏ qua email.`,
+    ].join('\n'),
+    html: `<p>Xin chào ${safeName},</p>` +
+      `<p>Mã xác thực OTP đăng nhập LuxHome của bạn là:</p>` +
+      `<p style="font-size:24px;font-weight:bold;letter-spacing:4px;color:#0F766E;">${safeOtp}</p>` +
+      `<p>Mã có hiệu lực trong <strong>${expiresMinutes} phút</strong> và chỉ sử dụng một lần.</p>` +
+      `<p>Nếu bạn không yêu cầu mã này, vui lòng bỏ qua email.</p>`,
+  });
+};
+
+const formatDateTimeVi = (value) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString('vi-VN', { hour12: false });
+};
+
+const sendServiceRequestReceived = async ({
+  to,
+  name,
+  requestId,
+  orderCode,
+  serviceTitle,
+  serviceType,
+  partnerName,
+  startAt,
+  endAt,
+  peopleCount,
+  pickupLocation,
+}) => {
+  const safeName = escapeHtml(name || 'Quý khách');
+  const typeLabel = serviceType === 'car' ? 'Thuê xe' : 'Tour du lịch';
+  const details = [
+    `Mã yêu cầu: #SR-${requestId} (Đơn ${orderCode})`,
+    `Dịch vụ (${typeLabel}): ${serviceTitle}`,
+    `Đối tác cung cấp: ${partnerName}`,
+    `Thời gian bắt đầu: ${formatDateTimeVi(startAt)}`,
+    ...(endAt ? [`Thời gian trả xe: ${formatDateTimeVi(endAt)}`] : []),
+    ...(peopleCount ? [`Số người: ${peopleCount}`] : []),
+    ...(pickupLocation ? [`Địa điểm đón/nhận: ${pickupLocation}`] : []),
+    `Thanh toán: Trả trực tiếp cho đối tác khi sử dụng dịch vụ.`,
+  ];
+
+  return sendEmail({
+    to,
+    subject: `[LuxHome] Đã tiếp nhận yêu cầu ${typeLabel} #SR-${requestId}`,
+    text: [
+      `Xin chào ${name || 'Quý khách'},`,
+      `LuxHome đã nhận được yêu cầu đặt dịch vụ của bạn và đang liên hệ đối tác xác nhận.`,
+      ...details,
+      `Bạn có thể đăng nhập bằng OTP email trên ứng dụng LuxHome để theo dõi trạng thái yêu cầu.`,
+    ].join('\n'),
+    html: `<p>Xin chào ${safeName},</p>` +
+      `<p>LuxHome đã nhận được yêu cầu đặt dịch vụ của bạn và đang liên hệ đối tác để xác nhận lịch trống &amp; giá.</p>` +
+      `<ul>${details.map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ul>` +
+      `<p>Quý khách có thể đăng nhập bằng <strong>OTP email</strong> trên ứng dụng LuxHome để theo dõi trạng thái.</p>`,
+  });
+};
+
+const sendServiceRequestStatusChanged = async ({
+  to,
+  name,
+  requestId,
+  orderCode,
+  serviceTitle,
+  partnerName,
+  status,
+  staffNote,
+}) => {
+  const statusMap = {
+    confirmed: 'ĐÃ XÁC NHẬN',
+    rejected: 'BỊ TỪ CHỐI',
+    cancelled: 'ĐÃ HỦY',
+    completed: 'HOÀN TẤT',
+  };
+  const statusLabel = statusMap[status] || status;
+  const safeName = escapeHtml(name || 'Quý khách');
+  const safeTitle = escapeHtml(serviceTitle);
+  const safePartner = escapeHtml(partnerName || 'Đối tác LuxHome');
+  const safeNote = staffNote ? escapeHtml(staffNote) : '';
+
+  const textLines = [
+    `Xin chào ${name || 'Quý khách'},`,
+    `Yêu cầu #SR-${requestId} (Đơn ${orderCode}) cho dịch vụ "${serviceTitle}" (${partnerName || 'Đối tác'}) đã chuyển sang trạng thái: ${statusLabel}.`,
+    ...(staffNote ? [`Ghi chú / Lý do: ${staffNote}`] : []),
+    `Liên hệ lễ tân LuxHome (1800-588-879) nếu quý khách cần hỗ trợ thêm.`,
+  ];
+
+  return sendEmail({
+    to,
+    subject: `[LuxHome] Yêu cầu #SR-${requestId} - ${statusLabel}`,
+    text: textLines.join('\n'),
+    html: `<p>Xin chào ${safeName},</p>` +
+      `<p>Yêu cầu <strong>#SR-${escapeHtml(requestId)}</strong> (Đơn <strong>${escapeHtml(orderCode)}</strong>) cho dịch vụ <strong>${safeTitle}</strong> (${safePartner}) đã chuyển sang trạng thái: <strong>${escapeHtml(statusLabel)}</strong>.</p>` +
+      (safeNote ? `<p><strong>Ghi chú / Lý do:</strong> ${safeNote}</p>` : '') +
+      `<p>Liên hệ lễ tân LuxHome (1800-588-879) nếu quý khách cần hỗ trợ thêm.</p>`,
+  });
+};
+
 module.exports = {
   verifySmtpConnection,
   sendOrderConfirmation,
   sendBookingConfirmation,
+  sendCheckoutInvoice,
   sendPaymentConfirmation,
+  sendOtpEmail,
+  sendServiceRequestReceived,
+  sendServiceRequestStatusChanged,
+  escapeHtml,
 };

@@ -1,29 +1,121 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Clock, CheckCircle2, BedDouble, Calendar, MapPin, AlertCircle,
+  BedDouble, Calendar, MapPin, AlertCircle,
   CreditCard, XCircle, ArrowRight, RefreshCw, QrCode, ReceiptText, ChevronRight,
-  Compass, Car, ShieldAlert, Sparkles, X, Copy, Phone, User
+  Compass, Car, ShieldAlert, X, Copy, Phone, User
 } from 'lucide-react';
 import api from '../api';
 import AccessibleDialog from './AccessibleDialog.jsx';
 import { PAYMENT_QR_IMAGE_URL } from '../paymentQr';
 
 const STATUS_TABS = [
-  { id: 'pending', label: 'Chờ thanh toán', matchStatuses: ['PENDING_PAYMENT', 'Pending'] },
-  { id: 'confirmed', label: 'Đã đặt', matchStatuses: ['CONFIRMED', 'Confirmed'] },
-  { id: 'staying', label: 'Đang lưu trú', matchStatuses: ['IN_PROGRESS', 'CheckedIn'] },
-  { id: 'completed', label: 'Đã hoàn thành', matchStatuses: ['COMPLETED', 'CheckedOut'] },
-  { id: 'cancelled', label: 'Đã hủy', matchStatuses: ['CANCELLED', 'Cancelled', 'NoShow'] },
+  { id: 'all', label: 'Tất cả' },
+  { id: 'pending', label: 'Chờ xử lý' },
+  { id: 'confirmed', label: 'Đã xác nhận' },
+  { id: 'staying', label: 'Đang lưu trú' },
+  { id: 'completed', label: 'Hoàn tất' },
+  { id: 'cancelled', label: 'Đã hủy / Từ chối' },
 ];
+
+const SR_STATUS_META = {
+  requested: { label: 'Chờ đối tác xác nhận', cls: 'badge-pending' },
+  confirmed: { label: 'Đã xác nhận', cls: 'badge-confirmed' },
+  rejected: { label: 'Từ chối', cls: 'badge-cancelled' },
+  cancelled: { label: 'Đã hủy', cls: 'badge-cancelled' },
+  completed: { label: 'Hoàn tất', cls: 'badge-completed' },
+};
+
+const formatDate = (value) => {
+  if (!value) return '—';
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+  const date = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
+
+const formatDateTime = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return `${formatDate(date)} ${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+};
+
+const getOrderTab = (ord) => {
+  const serviceStatus = String(ord.serviceRequests?.[0]?.status || '').toLowerCase();
+  if (serviceStatus) {
+    if (serviceStatus === 'requested') return 'pending';
+    if (serviceStatus === 'confirmed') return 'confirmed';
+    if (serviceStatus === 'completed') return 'completed';
+    if (serviceStatus === 'cancelled' || serviceStatus === 'rejected') return 'cancelled';
+    return null;
+  }
+
+  const status = String(ord.order_status || ord.status || '').toUpperCase();
+  const paymentStatus = String(ord.payment_status || '').toUpperCase();
+  if (['CANCELLED', 'REJECTED', 'NOSHOW'].includes(status)) return 'cancelled';
+  if (['IN_PROGRESS', 'CHECKEDIN'].includes(status)) return 'staying';
+  if (['COMPLETED', 'CHECKEDOUT'].includes(status)) return 'completed';
+  if (
+    ['REQUESTED', 'PENDING_PAYMENT', 'PENDING'].includes(status) ||
+    ['UNPAID', 'PENDING'].includes(paymentStatus)
+  ) return 'pending';
+  if (status === 'CONFIRMED') return 'confirmed';
+  return null;
+};
+
+const matchesSubTab = (ord, tabId) => (
+  tabId === 'all' || getOrderTab(ord) === tabId
+);
+
+const getHotelStayPresentation = (ord, booking) => {
+  const orderStatus = String(ord.order_status || ord.status || '').toUpperCase();
+  const bookingStatus = String(booking?.status || '').toUpperCase();
+  const awaitingConfirmation = ['PENDING', 'PENDING_PAYMENT', 'REQUESTED'].includes(orderStatus)
+    || ['PENDING', 'REQUESTED'].includes(bookingStatus);
+
+  if (awaitingConfirmation) return { stage: 'pending' };
+  if (['CHECKEDOUT', 'COMPLETED'].includes(orderStatus) || bookingStatus === 'CHECKEDOUT') {
+    return { stage: 'checkedout' };
+  }
+  if (['IN_PROGRESS', 'CHECKEDIN'].includes(orderStatus) || bookingStatus === 'CHECKEDIN') {
+    return { stage: 'checkedin' };
+  }
+  return { stage: 'confirmed' };
+};
+
+const getOrderStatusPresentation = (ord, tabId) => {
+  const serviceStatus = ord.serviceRequests?.[0]?.status;
+  if (serviceStatus) {
+    const meta = SR_STATUS_META[String(serviceStatus).toLowerCase()];
+    return meta || { label: serviceStatus, cls: 'badge-pending' };
+  }
+
+  if (tabId === 'pending') {
+    const paymentStatus = String(ord.payment_status || '').toUpperCase();
+    const status = String(ord.order_status || ord.status || '').toUpperCase();
+    const isAwaitingPayment = ['PENDING_PAYMENT', 'UNPAID', 'PENDING'].includes(paymentStatus) ||
+      status === 'PENDING_PAYMENT';
+    return { label: isAwaitingPayment ? 'Chờ thanh toán' : 'Chờ xử lý', cls: 'badge-pending' };
+  }
+  if (tabId === 'confirmed') return { label: 'Đã xác nhận', cls: 'badge-confirmed' };
+  if (tabId === 'staying') return { label: 'Đang lưu trú', cls: 'badge-staying' };
+  if (tabId === 'completed') return { label: 'Hoàn tất', cls: 'badge-completed' };
+  if (tabId === 'cancelled') return { label: 'Đã hủy', cls: 'badge-cancelled' };
+
+  return {
+    label: ord.order_status || ord.status || 'Đang cập nhật',
+    cls: 'badge-pending',
+  };
+};
 
 export default function OrdersTab({
   user,
   localOrders = [],
-  onGoToCheckIn,
-  onGoToQR,
-  onRequireAuth,
+  initialHotelBookingId = null,
 }) {
-  const [activeSubTab, setActiveSubTab] = useState('confirmed');
+  const [activeSubTab, setActiveSubTab] = useState('all');
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -41,7 +133,8 @@ export default function OrdersTab({
     setLoading(true);
     setError('');
     try {
-      const res = await api.get('/orders');
+      const endpoint = user ? '/me/orders' : '/orders';
+      const res = await api.get(endpoint);
       const orderList = res.data?.data;
       if (!Array.isArray(orderList)) {
         throw new Error('Dữ liệu đơn hàng trả về không hợp lệ.');
@@ -73,6 +166,7 @@ export default function OrdersTab({
             hotelBookings: [b],
             tourBookings: [],
             carRentals: [],
+            serviceRequests: [],
             items: [
               {
                 service_type: 'HOTEL',
@@ -101,34 +195,30 @@ export default function OrdersTab({
     fetchOrders();
   }, [user]);
 
-  // Filter orders according to active sub-tab
-  const filteredOrders = orders.filter((ord) => {
-    const status = ord.order_status || ord.status;
-    const paymentStatus = ord.payment_status;
+  useEffect(() => {
+    if (!initialHotelBookingId || orders.length === 0) return;
+    const matchedOrder = orders.find((ord) =>
+      ord.hotelBookings?.some((booking) => String(booking.id) === String(initialHotelBookingId))
+    );
+    if (matchedOrder) {
+      setActiveSubTab('all');
+      handleOpenDetail(matchedOrder);
+    }
+  }, [initialHotelBookingId, orders]);
 
-    if (activeSubTab === 'pending') {
-      return status === 'PENDING_PAYMENT' || paymentStatus === 'UNPAID' || paymentStatus === 'PENDING' || status === 'Pending';
-    }
-    if (activeSubTab === 'confirmed') {
-      return (status === 'CONFIRMED' || status === 'Confirmed') && paymentStatus !== 'UNPAID';
-    }
-    if (activeSubTab === 'staying') {
-      return status === 'IN_PROGRESS' || status === 'CheckedIn';
-    }
-    if (activeSubTab === 'completed') {
-      return status === 'COMPLETED' || status === 'CheckedOut';
-    }
-    if (activeSubTab === 'cancelled') {
-      return status === 'CANCELLED' || status === 'Cancelled' || status === 'NoShow';
-    }
-    return true;
-  });
+  // Filter orders according to active sub-tab
+  const filteredOrders = orders.filter((ord) => matchesSubTab(ord, activeSubTab));
 
   const handleCancelOrder = async () => {
     if (!showCancelModal) return;
     setCancelLoading(true);
     try {
-      await api.post(`/orders/${showCancelModal.id}/cancel`);
+      const sr = showCancelModal.serviceRequests?.[0];
+      if (sr) {
+        await api.post(`/me/service-requests/${sr.id}/cancel`);
+      } else {
+        await api.post(`/orders/${showCancelModal.id}/cancel`);
+      }
       setShowCancelModal(null);
       setSelectedOrder(null);
       await fetchOrders();
@@ -136,6 +226,25 @@ export default function OrdersTab({
       alert(err.response?.data?.message || 'Hủy đơn hàng thất bại. Vui lòng liên hệ lễ tân.');
     } finally {
       setCancelLoading(false);
+    }
+  };
+
+  const handleOpenDetail = async (ord) => {
+    setSelectedOrder(ord);
+    const sr = ord.serviceRequests?.[0];
+    if (sr?.id && user) {
+      try {
+        const { data } = await api.get(`/me/service-requests/${sr.id}`);
+        if (data?.data) {
+          setSelectedOrder((prev) =>
+            prev && prev.id === ord.id
+              ? { ...prev, serviceRequests: [data.data] }
+              : prev
+          );
+        }
+      } catch {
+        // fallback to already-loaded order details
+      }
     }
   };
 
@@ -200,31 +309,28 @@ export default function OrdersTab({
   return (
     <div className="orders-tab-container">
       {/* Tab Navigation Header */}
-      <div className="orders-subtabs-nav">
-        {STATUS_TABS.map((tab) => {
-          const count = orders.filter((ord) => {
-            const st = ord.order_status || ord.status;
-            const pay = ord.payment_status;
-            if (tab.id === 'pending') return st === 'PENDING_PAYMENT' || pay === 'UNPAID' || pay === 'PENDING' || st === 'Pending';
-            if (tab.id === 'confirmed') return (st === 'CONFIRMED' || st === 'Confirmed') && pay !== 'UNPAID';
-            if (tab.id === 'staying') return st === 'IN_PROGRESS' || st === 'CheckedIn';
-            if (tab.id === 'completed') return st === 'COMPLETED' || st === 'CheckedOut';
-            if (tab.id === 'cancelled') return st === 'CANCELLED' || st === 'Cancelled';
-            return false;
-          }).length;
+      <div className="orders-subtabs-scroll" role="tablist" aria-label="Lọc đơn hàng">
+        <div className="orders-subtabs">
+          {STATUS_TABS.map((tab) => {
+            const count = tab.id === 'all'
+              ? orders.length
+              : orders.filter((ord) => matchesSubTab(ord, tab.id)).length;
 
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              className={`order-subtab-btn ${activeSubTab === tab.id ? 'active' : ''}`}
-              onClick={() => setActiveSubTab(tab.id)}
-            >
-              <span>{tab.label}</span>
-              {count > 0 && <span className="tab-count">{count}</span>}
-            </button>
-          );
-        })}
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeSubTab === tab.id}
+                className={`order-subtab-btn ${activeSubTab === tab.id ? 'active' : ''}`}
+                onClick={() => setActiveSubTab(tab.id)}
+              >
+                <span>{tab.label}</span>
+                <span className="tab-count">{count}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Main Content Area */}
@@ -248,7 +354,7 @@ export default function OrdersTab({
             <ReceiptText size={48} />
             <h4>Chưa có đơn hàng nào</h4>
             <p>
-              {activeSubTab === 'pending' && 'Bạn không có đơn hàng nào đang chờ thanh toán.'}
+              {activeSubTab === 'pending' && 'Bạn không có đơn hàng nào đang chờ xử lý hoặc thanh toán.'}
               {activeSubTab === 'confirmed' && 'Bạn chưa có chuyến đi nào đã đặt xác nhận.'}
               {activeSubTab === 'staying' && 'Hiện tại bạn không có chuyến đi nào đang lưu trú.'}
               {activeSubTab === 'completed' && 'Chưa có lịch sử chuyến đi hoàn thành.'}
@@ -259,37 +365,35 @@ export default function OrdersTab({
           <div className="orders-cards-list">
             {filteredOrders.map((ord) => {
               const hasHotel = (ord.hotelBookings?.length || 0) > 0;
-              const hasTour = (ord.tourBookings?.length || 0) > 0;
-              const hasCar = (ord.carRentals?.length || 0) > 0;
+              const partnerRequests = ord.serviceRequests || [];
+              const hasPartnerTour = partnerRequests.some((sr) => (sr.service?.service_type || ord.service_type) === 'tour');
+              const hasPartnerCar = partnerRequests.some((sr) => (sr.service?.service_type || ord.service_type) === 'car');
+              const hasTour = (ord.tourBookings?.length || 0) > 0 || hasPartnerTour;
+              const hasCar = (ord.carRentals?.length || 0) > 0 || hasPartnerCar;
+              const isPartnerOrder = partnerRequests.length > 0;
+              const primarySr = partnerRequests[0];
+              const statusTab = getOrderTab(ord);
+              const statusPresentation = getOrderStatusPresentation(ord, statusTab);
+              const orderCode = ord.order_code || `ORD-${ord.id}`;
+              const orderTotal = isPartnerOrder
+                ? Number(ord.final_amount ?? ord.total_amount ?? 0)
+                : Number(ord.final_amount || ord.total_amount || 0);
+              const canCancelSr = primarySr && ['requested', 'confirmed'].includes(String(primarySr.status).toLowerCase());
 
               return (
                 <div
                   key={ord.id}
-                  className="unified-order-card"
+                  className={`unified-order-card${statusTab === 'cancelled' ? ' is-cancelled' : ''}`}
                 >
                   {/* Card Header */}
                   <div className="order-card-header">
                     <div className="order-code-box">
                       <ReceiptText size={16} className="text-purple" />
-                      <strong>{ord.order_code}</strong>
+                      <strong>{orderCode}</strong>
                     </div>
 
                     <div className="order-status-pill">
-                      {ord.order_status === 'CONFIRMED' && (
-                        <span className="badge-confirmed"><CheckCircle2 size={12} /> Đã Xác Nhận</span>
-                      )}
-                      {(ord.order_status === 'PENDING_PAYMENT' || ord.payment_status === 'UNPAID' || ord.payment_status === 'PENDING') && (
-                        <span className="badge-pending"><Clock size={12} /> Chờ Thanh Toán</span>
-                      )}
-                      {ord.order_status === 'IN_PROGRESS' && (
-                        <span className="badge-staying"><Sparkles size={12} /> Đang Lưu Trú</span>
-                      )}
-                      {ord.order_status === 'COMPLETED' && (
-                        <span className="badge-completed">Đã Hoàn Thành</span>
-                      )}
-                      {ord.order_status === 'CANCELLED' && (
-                        <span className="badge-cancelled">Đã Hủy</span>
-                      )}
+                      <span className={statusPresentation.cls}>{statusPresentation.label}</span>
                     </div>
                   </div>
 
@@ -302,12 +406,12 @@ export default function OrdersTab({
                     )}
                     {hasTour && (
                       <span className="srv-tag tour">
-                        <Compass size={12} /> Tour Du Lịch ({ord.tourBookings.length})
+                        <Compass size={12} /> Tour Du Lịch
                       </span>
                     )}
                     {hasCar && (
                       <span className="srv-tag car">
-                        <Car size={12} /> Thuê Xe ({ord.carRentals.length})
+                        <Car size={12} /> Thuê Xe
                       </span>
                     )}
                   </div>
@@ -319,7 +423,26 @@ export default function OrdersTab({
                         <span className="snippet-icon">🏨</span>
                         <div className="snippet-text">
                           <strong>Phòng {b.room?.room_number || 'Khách sạn'}</strong>
-                          <small>({b.checkin_date} → {b.checkout_date})</small>
+                          <small>({formatDate(b.checkin_date)} → {formatDate(b.checkout_date)})</small>
+                        </div>
+                      </div>
+                    ))}
+
+                    {partnerRequests.map((sr) => (
+                      <div key={`sr-${sr.id}`} className="snippet-row">
+                        <span className="snippet-icon">{sr.service?.service_type === 'car' ? '🚗' : '🧭'}</span>
+                        <div className="snippet-text">
+                          <strong>{sr.service?.title || 'Dịch vụ đối tác'}</strong>
+                          <small>
+                            Đối tác: {sr.partner?.name || 'Đối tác LuxHome'} · Khởi hành/Nhận: {formatDateTime(sr.start_at)}
+                            {sr.people_count ? ` · ${sr.people_count} khách` : ''}
+                          </small>
+                          {sr.staff_note && (
+                            <small style={{ display: 'block', color: sr.status === 'rejected' ? '#DC2626' : '#475569' }}>
+                              {sr.status === 'rejected' ? 'Lý do từ chối: ' : 'Ghi chú: '}
+                              {sr.staff_note}
+                            </small>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -329,7 +452,7 @@ export default function OrdersTab({
                         <span className="snippet-icon">🚌</span>
                         <div className="snippet-text">
                           <strong>{t.tour?.name || 'Tour Du Lịch'}</strong>
-                          <small>({t.tour_date} • {t.number_of_people} khách)</small>
+                          <small>({formatDate(t.tour_date)} • {t.number_of_people} khách)</small>
                         </div>
                       </div>
                     ))}
@@ -349,11 +472,16 @@ export default function OrdersTab({
                   <div className="order-card-footer">
                     <div className="order-total-price">
                       <span>Tổng toàn bộ:</span>
-                      <strong>{Number(ord.final_amount || ord.total_amount).toLocaleString('vi-VN')} đ</strong>
+                      <strong>
+                        {isPartnerOrder && orderTotal === 0
+                          ? 'Chưa có báo giá'
+                          : `${orderTotal.toLocaleString('vi-VN')} đ`}
+                      </strong>
+                      {isPartnerOrder && <small>Thanh toán trực tiếp đối tác</small>}
                     </div>
 
                     <div className="card-actions-row">
-                      {(ord.payment_status === 'UNPAID' || ord.payment_status === 'PENDING') && (
+                      {!isPartnerOrder && (ord.payment_status === 'UNPAID' || ord.payment_status === 'PENDING') && (
                         <button
                           type="button"
                           className="btn-card-pay"
@@ -365,11 +493,20 @@ export default function OrdersTab({
                           <QrCode size={14} /> Thanh Toán
                         </button>
                       )}
+                      {canCancelSr && (
+                        <button
+                          type="button"
+                          className="btn-card-cancel"
+                          onClick={() => setShowCancelModal(ord)}
+                        >
+                          <XCircle size={14} /> Hủy
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn-card-detail"
-                        onClick={() => setSelectedOrder(ord)}
-                        aria-label={`Xem chi tiết đơn hàng ${ord.order_code}`}
+                        onClick={() => handleOpenDetail(ord)}
+                        aria-label={`Xem chi tiết đơn hàng ${orderCode}`}
                       >
                         Chi Tiết <ChevronRight size={14} />
                       </button>
@@ -427,44 +564,123 @@ export default function OrdersTab({
                 <div className="detail-section service-block hotel-block">
                   <h4><BedDouble size={16} /> Khách Sạn & Khu Nghỉ Dưỡng</h4>
                   {selectedOrder.hotelBookings.map((b) => (
-                    <div key={b.id} className="service-detail-item">
+                    (() => {
+                      const stay = getHotelStayPresentation(selectedOrder, b);
+                      if (stay.stage === 'pending') return null;
+
+                      const stayCode = b.short_code || b.booking_code || selectedOrder.order_code || `ORD-${b.id}`;
+                      const paymentStatus = String(selectedOrder.payment_status || '').toUpperCase();
+                      const paymentLabel = ['PAID', 'SUCCESS', 'COMPLETED'].includes(paymentStatus)
+                        ? 'Đã thanh toán'
+                        : ['UNPAID', 'PENDING'].includes(paymentStatus)
+                          ? 'Chờ thanh toán'
+                          : selectedOrder.payment_status || 'Đang cập nhật';
+                      const roomNumber = b.room?.room_number;
+
+                      return (
+                        <div key={b.id} className="hotel-checkin-info">
+                          <div className="hotel-checkin-code">
+                            <span>Mã đơn</span>
+                            <strong>{stayCode}</strong>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(stayCode)}
+                              aria-label={`Sao chép mã đơn ${stayCode}`}
+                            >
+                              <Copy size={17} /> {copied ? 'Đã sao chép' : 'Sao chép'}
+                            </button>
+                          </div>
+
+                          <div className="hotel-checkin-grid">
+                            <div><span>Tên khách</span><strong>{selectedOrder.contact_name || b.customer?.full_name || 'Khách lưu trú'}</strong></div>
+                            <div><span>Loại phòng</span><strong>{b.room?.roomType?.name || 'Đang cập nhật'}</strong></div>
+                            <div><span>Ngày nhận phòng</span><strong>{formatDate(b.checkin_date)} · 14:00</strong></div>
+                            <div><span>Ngày trả phòng</span><strong>{formatDate(b.checkout_date)} · 12:00</strong></div>
+                            <div><span>Tình trạng thanh toán</span><strong>{paymentLabel}</strong></div>
+                            <div>
+                              <span>Số phòng</span>
+                              <strong>{stay.stage === 'checkedin' || stay.stage === 'checkedout'
+                                ? (roomNumber || 'Đang cập nhật')
+                                : 'Sẽ được gán khi nhận phòng'}</strong>
+                            </div>
+                          </div>
+
+                          {stay.stage === 'confirmed' && (
+                            <div className="hotel-checkin-notice">
+                              <ShieldCheck size={18} />
+                              <span>Đơn đã xác nhận. Mang CCCD/Hộ chiếu bản gốc của tất cả khách đến quầy lễ tân lúc 14:00.</span>
+                            </div>
+                          )}
+
+                          {stay.stage === 'checkedin' && (
+                            <div className="hotel-stay-actions">
+                              <div><strong>Phòng {roomNumber || '—'}</strong><span>Wifi: {b.hotel?.wifi_password || 'Liên hệ quầy lễ tân'}</span></div>
+                              <div><strong>Giờ trả phòng</strong><span>12:00 · {formatDate(b.checkout_date)}</span></div>
+                              <p>Mang CCCD/Hộ chiếu bản gốc của tất cả khách nếu được yêu cầu.</p>
+                            </div>
+                          )}
+
+                          {stay.stage === 'checkedout' && (
+                            <div className="hotel-checkout-actions">
+                              {b.invoice?.id ? (
+                                <button type="button" className="btn-shortcut" onClick={() => alert(`Hóa đơn: #INV-${b.invoice.id}`)}>
+                                  <ReceiptText size={16} /> Xem hóa đơn
+                                </button>
+                              ) : (
+                                <span>Hóa đơn đã được gửi qua email</span>
+                              )}
+                              <button type="button" className="btn-shortcut" onClick={() => alert('Cảm ơn bạn! Tính năng đánh giá đang sẵn sàng.')}>
+                                Đánh giá kỳ nghỉ
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ))}
+                </div>
+              )}
+
+              {/* 🧭 Partner Service Requests Section */}
+              {selectedOrder.serviceRequests?.length > 0 && (
+                <div className="detail-section service-block tour-block">
+                  <h4><Compass size={16} /> Yêu Cầu Tour / Thuê Xe (Đối Tác)</h4>
+                  {selectedOrder.serviceRequests.map((sr) => (
+                    <div key={sr.id} className="service-detail-item">
                       <div className="item-title-row">
-                        <strong>Phòng {b.room?.room_number} — {b.room?.roomType?.name || 'Deluxe'}</strong>
-                        <span className="item-price">{Number(b.room_price_total).toLocaleString('vi-VN')} đ</span>
+                        <strong>{sr.service?.title || 'Dịch vụ đối tác'}</strong>
+                        <span className="item-price">
+                          Từ {Number(sr.service?.price_from || 0).toLocaleString('vi-VN')} đ/{sr.service?.price_unit || 'lượt'}
+                        </span>
                       </div>
                       <div className="item-sub">
-                        <span>Check-in: <strong>{b.checkin_date}</strong></span>
-                        <span>Check-out: <strong>{b.checkout_date}</strong></span>
-                        <span>Khách: <strong>{b.num_guests} người</strong></span>
+                        <span>Mã yêu cầu: <strong>#SR-{sr.id}</strong></span>
+                        <span>Trạng thái: <strong>{SR_STATUS_META[sr.status]?.label || sr.status}</strong></span>
+                        <span>Đối tác: <strong>{sr.partner?.name || '—'}</strong></span>
                       </div>
-
-                      {/* Checkin shortcut buttons */}
-                      <div className="booking-shortcut-actions">
-                        {onGoToCheckIn && (
-                          <button
-                            type="button"
-                            className="btn-shortcut"
-                            onClick={() => {
-                              setSelectedOrder(null);
-                              onGoToCheckIn(b);
-                            }}
-                          >
-                            Online Check-in
-                          </button>
-                        )}
-                        {onGoToQR && (
-                          <button
-                            type="button"
-                            className="btn-shortcut"
-                            onClick={() => {
-                              setSelectedOrder(null);
-                              onGoToQR(b);
-                            }}
-                          >
-                            QR Khóa Phòng
-                          </button>
-                        )}
+                      <div className="item-sub" style={{ marginTop: 6 }}>
+                        <span>Bắt đầu: <strong>{formatDateTime(sr.start_at)}</strong></span>
+                        {sr.end_at && <span>Kết thúc: <strong>{formatDateTime(sr.end_at)}</strong></span>}
+                        {sr.people_count && <span>Số người: <strong>{sr.people_count}</strong></span>}
                       </div>
+                      {sr.pickup_location && (
+                        <div className="item-loc">
+                          <MapPin size={13} /> Địa điểm đón/nhận: {sr.pickup_location}
+                        </div>
+                      )}
+                      {sr.customer_note && (
+                        <div className="item-loc">Ghi chú của bạn: {sr.customer_note}</div>
+                      )}
+                      {sr.staff_note && (
+                        <div className="item-loc" style={{ color: sr.status === 'rejected' ? '#DC2626' : '#0F766E' }}>
+                          <strong>{sr.status === 'rejected' ? 'Lý do từ chối:' : 'Phản hồi lễ tân:'}</strong> {sr.staff_note}
+                        </div>
+                      )}
+                      {sr.partner?.cancel_policy && (
+                        <div className="item-loc" style={{ fontSize: 12, color: '#64748b' }}>
+                          Chính sách hủy: {sr.partner.cancel_policy}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -481,7 +697,7 @@ export default function OrdersTab({
                         <span className="item-price">{Number(t.total_price).toLocaleString('vi-VN')} đ</span>
                       </div>
                       <div className="item-sub">
-                        <span>Ngày khởi hành: <strong>{t.tour_date}</strong></span>
+                        <span>Ngày khởi hành: <strong>{formatDate(t.tour_date)}</strong></span>
                         <span>Số lượng: <strong>{t.number_of_people} người</strong></span>
                       </div>
                       {t.pickup_location && (
@@ -518,39 +734,51 @@ export default function OrdersTab({
 
               {/* Pricing breakdown */}
               <div className="detail-section pricing-section">
-                <h4>Tổng Tiền Đơn Hàng</h4>
-                <div className="pricing-rows">
-                  <div className="p-row">
-                    <span>Tổng phụ:</span>
-                    <span>{Number(selectedOrder.total_amount).toLocaleString('vi-VN')} đ</span>
-                  </div>
-                  {Number(selectedOrder.discount_amount) > 0 && (
-                    <div className="p-row discount">
-                      <span>Giảm giá:</span>
-                      <span>-{Number(selectedOrder.discount_amount).toLocaleString('vi-VN')} đ</span>
+                <h4>{selectedOrder.serviceRequests?.length > 0 ? 'Thông Tin Thanh Toán' : 'Tổng Tiền Đơn Hàng'}</h4>
+                {selectedOrder.serviceRequests?.length > 0 ? (
+                  <div className="pricing-rows">
+                    <div className="p-row grand-total">
+                      <span>Hình thức thanh toán:</span>
+                      <strong>Trả trực tiếp cho đối tác</strong>
                     </div>
-                  )}
-                  <div className="p-row grand-total">
-                    <span>Tổng thanh toán:</span>
-                    <strong>{Number(selectedOrder.final_amount || selectedOrder.total_amount).toLocaleString('vi-VN')} đ</strong>
                   </div>
-                </div>
+                ) : (
+                  <div className="pricing-rows">
+                    <div className="p-row">
+                      <span>Tổng phụ:</span>
+                      <span>{Number(selectedOrder.total_amount).toLocaleString('vi-VN')} đ</span>
+                    </div>
+                    {Number(selectedOrder.discount_amount) > 0 && (
+                      <div className="p-row discount">
+                        <span>Giảm giá:</span>
+                        <span>-{Number(selectedOrder.discount_amount).toLocaleString('vi-VN')} đ</span>
+                      </div>
+                    )}
+                    <div className="p-row grand-total">
+                      <span>Tổng thanh toán:</span>
+                      <strong>{Number(selectedOrder.final_amount || selectedOrder.total_amount).toLocaleString('vi-VN')} đ</strong>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
             {/* Modal Actions */}
             <div className="detail-modal-footer">
-              {selectedOrder.order_status !== 'CANCELLED' && (
+              {(selectedOrder.serviceRequests?.length > 0
+                ? ['requested', 'confirmed'].includes(selectedOrder.serviceRequests[0].status)
+                : selectedOrder.order_status !== 'CANCELLED') && (
                 <button
                   type="button"
                   className="btn-cancel-order"
                   onClick={() => setShowCancelModal(selectedOrder)}
                 >
-                  <XCircle size={16} /> Hủy Đơn Hàng
+                  <XCircle size={16} /> {selectedOrder.serviceRequests?.length > 0 ? 'Hủy Yêu Cầu' : 'Hủy Đơn Hàng'}
                 </button>
               )}
 
-              {(selectedOrder.payment_status === 'UNPAID' || selectedOrder.payment_status === 'PENDING') && (
+              {!(selectedOrder.serviceRequests?.length > 0) &&
+                (selectedOrder.payment_status === 'UNPAID' || selectedOrder.payment_status === 'PENDING') && (
                 <button
                   type="button"
                   className="btn-pay-now"

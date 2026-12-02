@@ -12,10 +12,28 @@ const WELCOME =
   'Xin chào! Em là LuxBot — trợ lý lễ tân ảo của LuxStay. Quý khách cần hỗ trợ về phòng, ăn uống, spa hay tham quan Đà Nẵng, cứ nhắn em nhé!';
 
 const QUICK_PROMPTS = [
-  'Giờ ăn sáng và nhà hàng ở đâu?',
-  'Lấy mật khẩu WiFi thế nào?',
-  'Đặt xe đón sân bay được không?',
+  { icon: '🍳', text: 'Giờ ăn sáng và nhà hàng ở đâu?' },
+  { icon: '📶', text: 'Lấy mật khẩu WiFi thế nào?' },
+  { icon: '🚗', text: 'Đặt xe đón sân bay được không?' },
 ];
+
+const FRIENDLY_FALLBACK_ERROR =
+  'LuxBot đang bận một chút, quý khách vui lòng thử lại sau giây lát hoặc liên hệ lễ tân qua số 1800-588-879 ạ.';
+
+function getFriendlyErrorMessage(err) {
+  const candidate = err?.response?.data?.message || err?.message || '';
+  const trimmed = String(candidate).trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    trimmed.startsWith('<') ||
+    /Network Error|timeout of|Request failed with status code|ECONN|ENOTFOUND|API_KEY/i.test(trimmed)
+  ) {
+    return FRIENDLY_FALLBACK_ERROR;
+  }
+  return trimmed;
+}
 
 function formatTime(iso) {
   try {
@@ -30,6 +48,7 @@ export default function ConciergeChat({
   onSuggestedAction,
   open: openProp,
   onOpenChange,
+  compact = false,
 }) {
   const [openInternal, setOpenInternal] = useState(false);
   const open = openProp !== undefined ? openProp : openInternal;
@@ -96,10 +115,7 @@ export default function ConciergeChat({
         ]);
         setSuggestedActions(result.suggestedActions || []);
       } catch (err) {
-        const fallback =
-          err.response?.data?.message ||
-          err.message ||
-          'Trợ lý ảo tạm thời không phản hồi. Vui lòng gọi hotline 1800-588-879.';
+        const fallback = getFriendlyErrorMessage(err);
         setMessages((prev) => [
           ...prev,
           {
@@ -152,7 +168,7 @@ export default function ConciergeChat({
       <div className="concierge-fab-anchor" style={open ? { display: 'none' } : undefined}>
         <button
           type="button"
-          className="concierge-fab"
+          className={`concierge-fab${compact ? ' is-compact' : ''}`}
           onClick={() => setOpen(true)}
           aria-label="Mở trợ lý LuxBot"
           tabIndex={open ? -1 : 0}
@@ -171,10 +187,10 @@ export default function ConciergeChat({
           <header className="concierge-header">
             <div>
               <div className="concierge-title" id="concierge-dialog-title" role="heading" aria-level="2">
-                <span>🤖</span> LuxBot Concierge
+                <span className="concierge-avatar" aria-hidden="true">🤖</span> LuxBot Concierge
               </div>
-              <div className="concierge-subtitle">
-                {aiStatus === 'ready' ? 'Trực tuyến 24/7' : 'Chế độ hạn chế — kiểm tra API key'}
+              <div className={`concierge-subtitle${aiStatus === 'ready' ? ' is-online' : ''}`}>
+                {aiStatus === 'ready' ? 'Trực tuyến 24/7' : 'Hỗ trợ nhanh 24/7 — Lễ tân 1800-588-879'}
               </div>
             </div>
             <div className="concierge-header-actions">
@@ -223,19 +239,22 @@ export default function ConciergeChat({
             </div>
           )}
 
-          <div className="concierge-quick">
-            {QUICK_PROMPTS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                className="concierge-quick-chip"
-                disabled={sending}
-                onClick={() => sendMessage(q)}
-              >
-                {q}
-              </button>
-            ))}
-          </div>
+          {messages.length === 1 && (
+            <div className="concierge-quick" role="group" aria-label="Gợi ý câu hỏi">
+              {QUICK_PROMPTS.map((q) => (
+                <button
+                  key={q.text}
+                  type="button"
+                  className="concierge-quick-chip"
+                  disabled={sending}
+                  onClick={() => sendMessage(q.text)}
+                >
+                  <span aria-hidden="true">{q.icon}</span>
+                  {q.text}
+                </button>
+              ))}
+            </div>
+          )}
 
           <form className="concierge-input-row" onSubmit={handleSubmit}>
             <input
@@ -248,8 +267,10 @@ export default function ConciergeChat({
               disabled={sending}
               onChange={(e) => setInput(e.target.value)}
             />
-            <button type="submit" className="concierge-send" disabled={sending || !input.trim()}>
-              Gửi
+            <button type="submit" className="concierge-send" disabled={sending || !input.trim()} aria-label="Gửi tin nhắn">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12h14M13 5l7 7-7 7" />
+              </svg>
             </button>
           </form>
         </AccessibleDialog>

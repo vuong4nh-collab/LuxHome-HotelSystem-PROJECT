@@ -1,10 +1,15 @@
-const { Service, ServiceOrder, ServiceOrderItem, Booking, Notification } = require('../../models');
+const { Service, ServiceOrder, ServiceOrderItem, Booking, Notification, Partner, PartnerService } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const partnerServiceCtrl = require('../service-requests/serviceRequests.controller');
 
 // GET /api/services
 const getAllServices = async (req, res, next) => {
   try {
-    const { category } = req.query;
+    const { category, type } = req.query;
+    if (type && ['tour', 'car'].includes(String(type).toLowerCase())) {
+      return partnerServiceCtrl.listPublicServices(req, res, next);
+    }
+
     const where = { is_available: true };
     if (category) where.category = category;
     const services = await Service.findAll({ where, order: [['category','ASC'],['name','ASC']] });
@@ -15,9 +20,27 @@ const getAllServices = async (req, res, next) => {
 // GET /api/services/:id
 const getServiceById = async (req, res, next) => {
   try {
+    const { type, source } = req.query;
+    if ((type && ['tour', 'car'].includes(String(type).toLowerCase())) || source === 'partner') {
+      return partnerServiceCtrl.getPublicServiceById(req, res, next);
+    }
+
     const s = await Service.findByPk(req.params.id);
-    if (!s) throw createError('Service not found', 404);
-    res.json({ success: true, data: s });
+    if (s) {
+      return res.json({ success: true, data: s });
+    }
+
+    const partnerSvc = await PartnerService.findOne({
+      where: { id: req.params.id, is_active: true },
+      include: [{
+        model: Partner,
+        as: 'partner',
+        where: { is_active: true },
+        attributes: ['id', 'name', 'service_type', 'cancel_policy'],
+      }],
+    });
+    if (!partnerSvc) throw createError('Service not found', 404);
+    res.json({ success: true, data: partnerSvc });
   } catch (err) { next(err); }
 };
 

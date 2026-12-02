@@ -37,7 +37,7 @@ const getAvailableRooms = async (req, res, next) => {
     }
 
     const conflictingBookingWhere = {
-      status: { [Op.in]: ['Pending','Confirmed','CheckedIn'] },
+      status: { [Op.in]: ['Pending','Confirmed','PreCheckedIn','CheckedIn'] },
       checkin_date: { [Op.lt]: checkout_date },
       checkout_date: { [Op.gt]: checkin_date },
     };

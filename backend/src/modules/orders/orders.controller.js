@@ -213,7 +213,7 @@ const checkout = async (req, res, next) => {
       const conflict = await Booking.findOne({
         where: {
           room_id: roomId,
-          status: { [Op.in]: ['Pending', 'Confirmed', 'CheckedIn'] },
+          status: { [Op.in]: ['Pending', 'Confirmed', 'PreCheckedIn', 'CheckedIn'] },
           checkin_date: { [Op.lt]: checkoutDate },
           checkout_date: { [Op.gt]: checkinDate },
         },
