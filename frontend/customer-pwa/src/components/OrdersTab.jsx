@@ -568,7 +568,8 @@ export default function OrdersTab({
                       const stay = getHotelStayPresentation(selectedOrder, b);
                       if (stay.stage === 'pending') return null;
 
-                      const stayCode = b.short_code || b.booking_code || selectedOrder.order_code || `ORD-${b.id}`;
+                      const bookingCode = b.booking_code || selectedOrder.order_code || `ORD-${b.id}`;
+                      const shortCode = b.short_code;
                       const paymentStatus = String(selectedOrder.payment_status || '').toUpperCase();
                       const paymentLabel = ['PAID', 'SUCCESS', 'COMPLETED'].includes(paymentStatus)
                         ? 'Đã thanh toán'
@@ -581,15 +582,28 @@ export default function OrdersTab({
                         <div key={b.id} className="hotel-checkin-info">
                           <div className="hotel-checkin-code">
                             <span>Mã đơn</span>
-                            <strong>{stayCode}</strong>
+                            <strong>{bookingCode}</strong>
                             <button
                               type="button"
-                              onClick={() => handleCopy(stayCode)}
-                              aria-label={`Sao chép mã đơn ${stayCode}`}
+                              onClick={() => handleCopy(bookingCode)}
+                              aria-label={`Sao chép mã đơn ${bookingCode}`}
                             >
                               <Copy size={17} /> {copied ? 'Đã sao chép' : 'Sao chép'}
                             </button>
                           </div>
+                          {shortCode && (
+                            <div className="hotel-checkin-code">
+                              <span>Short code</span>
+                              <strong>{shortCode}</strong>
+                              <button
+                                type="button"
+                                onClick={() => handleCopy(shortCode)}
+                                aria-label={`Sao chép short code ${shortCode}`}
+                              >
+                                <Copy size={17} /> {copied ? 'Đã sao chép' : 'Sao chép'}
+                              </button>
+                            </div>
+                          )}
 
                           <div className="hotel-checkin-grid">
                             <div><span>Tên khách</span><strong>{selectedOrder.contact_name || b.customer?.full_name || 'Khách lưu trú'}</strong></div>
@@ -608,7 +622,7 @@ export default function OrdersTab({
                           {stay.stage === 'confirmed' && (
                             <div className="hotel-checkin-notice">
                               <ShieldCheck size={18} />
-                              <span>Đơn đã xác nhận. Mang CCCD/Hộ chiếu bản gốc của tất cả khách đến quầy lễ tân lúc 14:00.</span>
+                              <span>Đưa mã này hoặc SĐT đặt phòng cho lễ tân khi nhận phòng. Mang CCCD/Hộ chiếu bản gốc của tất cả khách đến quầy lúc 14:00.</span>
                             </div>
                           )}
 

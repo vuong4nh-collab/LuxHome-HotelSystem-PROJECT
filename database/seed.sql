@@ -120,11 +120,11 @@ VALUES (2, 14, '2026-09-12', '2026-09-14', '2026-09-12 15:00:00',
         2, 'CheckedIn', 1800000, 3600000, 'Staff', 3);
 
 -- ── Housekeeping Tasks ─────────────────────────────────
-INSERT INTO housekeeping_tasks (room_id, assigned_to, task_type, priority, status, scheduled_at, created_by) VALUES
-(3,  6, 'Cleaning', 'High', 'Pending',    '2026-09-13 09:00:00', 3),  -- Room 103 đang cleaning
-(4,  6, 'Maintenance', 'Urgent', 'InProgress', '2026-09-13 08:00:00', 3), -- Room 104 maintenance
-(8,  6, 'Turndown', 'Normal', 'Pending',   '2026-09-13 18:00:00', 3), -- Room 204 turndown tonight
-(14, 6, 'Cleaning', 'Normal', 'Pending',   '2026-09-13 10:00:00', 3); -- Room 402 morning clean
+INSERT INTO housekeeping_tasks (room_id, hotel_branch_id, assigned_to, task_type, priority, status, scheduled_at, created_by) VALUES
+(3,  1, 6, 'Cleaning', 'High', 'Pending',    '2026-09-13 09:00:00', 3),  -- Room 103 đang cleaning
+(4,  1, 6, 'Maintenance', 'Urgent', 'InProgress', '2026-09-13 08:00:00', 3), -- Room 104 maintenance
+(8,  1, 6, 'Turndown', 'Normal', 'Pending',   '2026-09-13 18:00:00', 3), -- Room 204 turndown tonight
+(14, 1, 6, 'Cleaning', 'Normal', 'Pending',   '2026-09-13 10:00:00', 3); -- Room 402 morning clean
 
 -- ── Service Orders ─────────────────────────────────────
 INSERT INTO service_orders (booking_id, requested_by, status, total_amount, processed_by) VALUES
@@ -138,9 +138,9 @@ INSERT INTO service_order_items (service_order_id, service_id, quantity, unit_pr
 (2, 3, 2, 25000);
 
 -- ── Invoices ───────────────────────────────────────────
-INSERT INTO invoices (booking_id, invoice_number, customer_id, room_charge, service_charge, 
+INSERT INTO invoices (booking_id, hotel_branch_id, invoice_number, customer_id, room_charge, service_charge,
                       tax_amount, total_amount, status, issued_at)
-VALUES (1, 'INV-2026-001', 4, 4500000, 590000, 509000, 5599000, 'Issued', NOW());
+VALUES (1, 1, 'INV-2026-001', 4, 4500000, 590000, 509000, 5599000, 'Issued', NOW());
 
 INSERT INTO invoice_items (invoice_id, description, item_type, quantity, unit_price, amount) VALUES
 (1, 'Phòng Deluxe (204) × 5 đêm', 'Room', 5, 900000, 4500000),

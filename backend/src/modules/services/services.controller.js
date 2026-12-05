@@ -1,6 +1,18 @@
-const { Service, ServiceOrder, ServiceOrderItem, Booking, Notification, Partner, PartnerService } = require('../../models');
+const {
+  sequelize,
+  Service,
+  ServiceOrder,
+  ServiceOrderItem,
+  Booking,
+  Room,
+  Notification,
+  Partner,
+  PartnerService,
+} = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const partnerServiceCtrl = require('../service-requests/serviceRequests.controller');
+const { parseVndPrice } = require('../../utils/price');
+const { writeAuditLog } = require('../../services/auditLog.service');
 
 // GET /api/services
 const getAllServices = async (req, res, next) => {
@@ -15,6 +27,15 @@ const getAllServices = async (req, res, next) => {
     const services = await Service.findAll({ where, order: [['category','ASC'],['name','ASC']] });
     res.json({ success: true, data: services });
   } catch (err) { next(err); }
+};
+
+const getAdminServiceCatalog = async (req, res, next) => {
+  try {
+    const services = await Service.findAll({ order: [['category', 'ASC'], ['name', 'ASC']] });
+    res.json({ success: true, data: services });
+  } catch (err) {
+    next(err);
+  }
 };
 
 // GET /api/services/:id
@@ -46,21 +67,99 @@ const getServiceById = async (req, res, next) => {
 
 // POST /api/services
 const createService = async (req, res, next) => {
+  let transaction;
   try {
-    const s = await Service.create(req.body);
+    transaction = await sequelize.transaction();
+    const body = req.body || {};
+    const price = parseVndPrice(body.price);
+    if (typeof body.name !== 'string' || body.name.trim().length < 1 || body.name.trim().length > 100) {
+      throw createError('Tên dịch vụ không hợp lệ', 400);
+    }
+    const allowedFields = ['name', 'category', 'description', 'unit', 'image_url', 'is_available'];
+    const serviceData = {};
+    allowedFields.forEach((field) => {
+      if (body[field] !== undefined) serviceData[field] = field === 'name' ? body[field].trim() : body[field];
+    });
+    serviceData.price = price;
+    const s = await Service.create(serviceData, { transaction });
+    await writeAuditLog({
+      actorId: req.user.id,
+      actorRole: req.user.role?.name,
+      action: 'CREATE_SERVICE',
+      entityType: 'service',
+      entityId: s.id,
+      newValue: { name: s.name, price },
+      ip: req.ip,
+      transaction,
+    });
+    await transaction.commit();
     res.status(201).json({ success: true, message: 'Service created', data: s });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
+};
+
+const updateServiceFields = async (req, res, next, priceOnly) => {
+  let transaction;
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) throw createError('Mã dịch vụ không hợp lệ', 400);
+    transaction = await sequelize.transaction();
+    const s = await Service.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!s) throw createError('Service not found', 404);
+    const body = req.body || {};
+    const allowedFields = priceOnly
+      ? ['price']
+      : ['name', 'category', 'description', 'price', 'unit', 'image_url', 'is_available'];
+    if (Object.keys(body).some((field) => !allowedFields.includes(field))) {
+      throw createError('Request chứa trường không được phép', 400);
+    }
+    if (!Object.keys(body).length) throw createError('Không có thông tin cần cập nhật', 400);
+
+    const updates = { ...body };
+    if (updates.name !== undefined) {
+      if (typeof updates.name !== 'string' || !updates.name.trim() || updates.name.trim().length > 100) {
+        throw createError('Tên dịch vụ không hợp lệ', 400);
+      }
+      updates.name = updates.name.trim();
+    }
+    if (updates.price !== undefined) updates.price = parseVndPrice(updates.price);
+    const oldValue = {};
+    const newValue = {};
+    for (const field of Object.keys(updates)) {
+      oldValue[field] = s[field];
+      newValue[field] = updates[field];
+    }
+    if (priceOnly && Number(s.price) === updates.price) {
+      await transaction.commit();
+      return res.json({ success: true, message: 'Service price is unchanged', data: s });
+    }
+    await s.update(updates, { transaction });
+    await writeAuditLog({
+      actorId: req.user.id,
+      actorRole: req.user.role?.name,
+      action: updates.price !== undefined ? 'UPDATE_SERVICE_PRICE' : 'UPDATE_SERVICE',
+      entityType: 'service',
+      entityId: s.id,
+      oldValue,
+      newValue,
+      ip: req.ip,
+      transaction,
+    });
+    await transaction.commit();
+    res.json({ success: true, message: 'Service updated', data: s });
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
 };
 
 // PUT /api/services/:id
-const updateService = async (req, res, next) => {
-  try {
-    const s = await Service.findByPk(req.params.id);
-    if (!s) throw createError('Service not found', 404);
-    await s.update(req.body);
-    res.json({ success: true, message: 'Service updated', data: s });
-  } catch (err) { next(err); }
-};
+const updateService = (req, res, next) => updateServiceFields(req, res, next, false);
+
+// PATCH /api/services/:id/price
+const updateServicePrice = (req, res, next) => updateServiceFields(req, res, next, true);
 
 // DELETE /api/services/:id
 const deleteService = async (req, res, next) => {
@@ -138,7 +237,15 @@ const getAllOrders = async (req, res, next) => {
 
     const orders = await ServiceOrder.findAll({
       where,
-      include: [{ model: ServiceOrderItem, as: 'items', include: [{ model: Service, as: 'service' }] }],
+      include: [
+        {
+          model: Booking,
+          as: 'booking',
+          attributes: ['id'],
+          include: [{ model: Room, as: 'room', attributes: ['room_number'] }],
+        },
+        { model: ServiceOrderItem, as: 'items', include: [{ model: Service, as: 'service' }] },
+      ],
       order: [['created_at', 'DESC']],
     });
     res.json({ success: true, data: orders });
@@ -157,4 +264,15 @@ const updateOrderStatus = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
-module.exports = { getAllServices, getServiceById, createService, updateService, deleteService, createOrder, getAllOrders, updateOrderStatus };
+module.exports = {
+  getAllServices,
+  getAdminServiceCatalog,
+  getServiceById,
+  createService,
+  updateService,
+  updateServicePrice,
+  deleteService,
+  createOrder,
+  getAllOrders,
+  updateOrderStatus,
+};

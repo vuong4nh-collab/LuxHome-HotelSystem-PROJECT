@@ -19,18 +19,8 @@ function generateShortCode() {
   return `LX-${suffix}`;
 }
 
-function hashQrToken(token) {
-  return crypto.createHash('sha256').update(String(token)).digest('hex');
-}
-
-function generateQrToken() {
-  return crypto.randomBytes(32).toString('base64url');
-}
-
 module.exports = {
   ALPHABET,
   generateBookingCode,
   generateShortCode,
-  hashQrToken,
-  generateQrToken,
 };

@@ -20,6 +20,10 @@ const {
 const { createError } = require('../../middlewares/errorHandler');
 const { isStaffUser } = require('../../middlewares/auth');
 const emailService = require('../../services/email.service');
+const {
+  issueGuestPaymentAccessToken,
+  assertGuestOrderAccess,
+} = require('../../services/guestPaymentAccess.service');
 
 // Helper to generate unique order code dùng crypto để tránh collision
 const generateOrderCode = () => {
@@ -81,18 +85,33 @@ const checkout = async (req, res, next) => {
     }
 
     if (!created) {
-      await transaction.rollback();
       if (record.expires_at <= new Date()) {
+        await transaction.rollback();
         await record.destroy();
         return next(createError('Idempotency key đã hết hạn; vui lòng gửi yêu cầu mới', 409));
       }
       if (record.request_hash !== requestHash) {
+        await transaction.rollback();
         return next(createError('Idempotency key đã được dùng cho yêu cầu khác', 409));
       }
       if (!record.response_json) {
+        await transaction.rollback();
         return next(createError('Yêu cầu checkout với khóa này đang được xử lý', 409));
       }
-      return res.status(201).json(record.response_json);
+
+      const cachedResponse = { ...record.response_json };
+      delete cachedResponse.paymentAccessToken;
+      if (!req.user && cachedResponse.data?.id) {
+        cachedResponse.paymentAccessToken = await issueGuestPaymentAccessToken({
+          resourceType: 'order',
+          resourceId: cachedResponse.data.id,
+          transaction,
+        });
+        await transaction.commit();
+      } else {
+        await transaction.rollback();
+      }
+      return res.status(201).json(cachedResponse);
     }
     idempotencyRecord = record;
 
@@ -359,6 +378,7 @@ const checkout = async (req, res, next) => {
     const order = await Order.create(
       {
         customer_id: targetCustomerId,
+        user_id: req.user?.id || null,
         order_code: orderCode,
         total_amount: calculatedTotal,
         discount_amount: discountAmount,
@@ -570,10 +590,19 @@ const checkout = async (req, res, next) => {
       success: true,
       message: 'Đặt đơn hàng thành công',
       data: createdOrder,
+      ...(req.user ? {} : {
+        paymentAccessToken: await issueGuestPaymentAccessToken({
+          resourceType: 'order',
+          resourceId: order.id,
+          transaction,
+        }),
+      }),
     };
 
+    const idempotencyResponse = { ...responsePayload };
+    delete idempotencyResponse.paymentAccessToken;
     if (idempotencyRecord) {
-      await idempotencyRecord.update({ response_json: responsePayload }, { transaction });
+      await idempotencyRecord.update({ response_json: idempotencyResponse }, { transaction });
     }
 
     await transaction.commit();
@@ -598,6 +627,7 @@ const getAllOrders = async (req, res, next) => {
   try {
     const { status, payment_status, email, phone, customer_id, page = 1, limit = 20 } = req.query;
     const where = {};
+    if (!req.user) throw createError('Authentication required', 401);
 
     if (status) where.order_status = status;
     if (payment_status) where.payment_status = payment_status;
@@ -619,20 +649,7 @@ const getAllOrders = async (req, res, next) => {
         where[Op.or] = orConds;
       }
     } else {
-      // Khách vãng lai chưa đăng nhập: BẮT BUỘC phải truyền email hoặc phone chính xác
-      if (!email && !phone) {
-        return res.json({
-          success: true,
-          data: [],
-          total: 0,
-          page: 1,
-          totalPages: 0,
-        });
-      }
-      const orConds = [];
-      if (email) orConds.push({ contact_email: email });
-      if (phone) orConds.push({ contact_phone: phone });
-      where[Op.or] = orConds;
+      throw createError('Forbidden', 403);
     }
 
     const offset = (parseInt(page, 10) - 1) * parseInt(limit, 10);
@@ -709,24 +726,11 @@ const getOrderById = async (req, res, next) => {
       throw createError('Không tìm thấy đơn hàng', 404);
     }
 
-    // AUD-008: Kiểm tra quyền xem đơn hàng
-    const isStaff = isStaffUser(req.user);
-    if (!isStaff) {
-      if (req.user?.role?.name === 'Customer') {
-        const cust = await Customer.findOne({ where: { user_id: req.user.id } });
-        if (!cust || order.customer_id !== cust.id) {
-          throw createError('Bạn không có quyền truy cập đơn hàng này', 403);
-        }
-      } else {
-        const reqEmail = req.query.email || req.headers['x-guest-email'];
-        const reqPhone = req.query.phone || req.headers['x-guest-phone'];
-        const matchEmail = reqEmail && reqEmail.toLowerCase() === order.contact_email?.toLowerCase();
-        const matchPhone = reqPhone && reqPhone === order.contact_phone;
-        if (!matchEmail && !matchPhone) {
-          throw createError('Bạn không có quyền truy cập đơn hàng này', 403);
-        }
-      }
-    }
+    await assertGuestOrderAccess(req, {
+      resourceType: 'order',
+      resourceId: order.id,
+      customerId: order.customer_id,
+    });
 
     res.json({ success: true, data: order });
   } catch (err) {
@@ -757,24 +761,11 @@ const cancelOrder = async (req, res, next) => {
       throw createError('Không tìm thấy đơn hàng', 404);
     }
 
-    // AUD-008: Kiểm tra quyền hủy đơn hàng
-    const isStaff = isStaffUser(req.user);
-    if (!isStaff) {
-      if (req.user?.role?.name === 'Customer') {
-        const cust = await Customer.findOne({ where: { user_id: req.user.id } });
-        if (!cust || order.customer_id !== cust.id) {
-          throw createError('Bạn không có quyền hủy đơn hàng này', 403);
-        }
-      } else {
-        const reqEmail = req.body.email || req.headers['x-guest-email'];
-        const reqPhone = req.body.phone || req.headers['x-guest-phone'];
-        const matchEmail = reqEmail && reqEmail.toLowerCase() === order.contact_email?.toLowerCase();
-        const matchPhone = reqPhone && reqPhone === order.contact_phone;
-        if (!matchEmail && !matchPhone) {
-          throw createError('Vui lòng cung cấp email hoặc số điện thoại đặt hàng để xác nhận hủy', 403);
-        }
-      }
-    }
+    await assertGuestOrderAccess(req, {
+      resourceType: 'order',
+      resourceId: order.id,
+      customerId: order.customer_id,
+    });
 
     if (order.order_status === 'CANCELLED') {
       throw createError('Đơn hàng này đã bị hủy trước đó', 400);

@@ -9,7 +9,7 @@ router.use(optionalAuth);
 router.post('/checkout', ordersController.checkout);
 
 // Orders list & details
-router.get('/', ordersController.getAllOrders);
+router.get('/', authenticate, authorize('Admin', 'Receptionist', 'Customer'), ordersController.getAllOrders);
 router.get('/:id', ordersController.getOrderById);
 
 // Order actions

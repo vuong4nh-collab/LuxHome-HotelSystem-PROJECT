@@ -673,8 +673,7 @@ export default function App() {
             email: authForm.email.trim(),
           });
           setOtpSent(true);
-          const devHint = data?.devOtp ? ` (Mã test dev: ${data.devOtp})` : '';
-          setOtpNotice((data?.message || 'Mã OTP 6 số đã được gửi tới email của bạn.') + devHint);
+          setOtpNotice(data?.message || 'Mã OTP 6 số đã được gửi tới email của bạn.');
         } else {
           const { data } = await api.post('/auth/otp/verify', {
             email: authForm.email.trim(),
@@ -946,7 +945,7 @@ export default function App() {
   const isHotelFlow = ['hotel', 'hotel-results', 'hotel-detail'].includes(activeTab);
 
   const selectNavTab = (tab) => {
-    const destinations = { home: 'explore', orders: 'orders', checkin: 'checkin', account: 'account' };
+    const destinations = { home: 'explore', orders: 'orders', account: 'account' };
     setActiveTab(destinations[tab] || 'explore');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1750,6 +1749,7 @@ export default function App() {
             return {
               bookingId: createdBooking?.id,
               bookingCode: createdBooking?.booking_code || response?.data?.bookingCode,
+              paymentAccessToken: response?.data?.paymentAccessToken,
               emailSent: response?.data?.emailSent === true,
               booking: createdBooking,
             };

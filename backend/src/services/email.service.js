@@ -111,10 +111,11 @@ const sendOrderConfirmation = async ({ to, name, orderCode, amount, paymentPendi
 };
 
 const sendBookingConfirmation = async ({
-  to, name, bookingCode, checkIn, checkOut, roomName, amount,
+  to, name, bookingCode, shortCode, checkIn, checkOut, roomName, amount,
 }) => {
   const safeName = escapeHtml(name || 'Quý khách');
   const safeCode = escapeHtml(bookingCode);
+  const safeShortCode = escapeHtml(shortCode || 'Đang cập nhật');
   const details = [
     `Ngày nhận phòng: ${checkIn}`,
     `Ngày trả phòng: ${checkOut}`,
@@ -126,11 +127,15 @@ const sendBookingConfirmation = async ({
     subject: `Xác nhận đặt phòng ${bookingCode}`,
     text: [
       `Xin chào ${name || 'Quý khách'},`,
-      `Đặt phòng ${bookingCode} đã được xác nhận.`,
+      `Mã đơn: ${bookingCode}.`,
+      `Short code: ${shortCode || 'Đang cập nhật'}.`,
+      'Đưa mã này hoặc SĐT đặt phòng cho lễ tân khi nhận phòng.',
       ...details,
       `Tổng tiền phòng: ${formatAmount(amount)}.`,
     ].join('\n'),
-    html: `<p>Xin chào ${safeName},</p><p>Đặt phòng <strong>${safeCode}</strong> đã được xác nhận.</p>` +
+    html: `<p>Xin chào ${safeName},</p><p>Đặt phòng đã được xác nhận. Mã đơn: <strong>${safeCode}</strong>.</p>` +
+      `<p>Short code: <strong>${safeShortCode}</strong>.</p>` +
+      '<p>Đưa mã này hoặc SĐT đặt phòng cho lễ tân khi nhận phòng.</p>' +
       `<ul>${details.map((detail) => `<li>${escapeHtml(detail)}</li>`).join('')}</ul>` +
       `<p>Tổng tiền phòng: <strong>${escapeHtml(formatAmount(amount))}</strong>.</p>`,
   });

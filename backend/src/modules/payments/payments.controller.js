@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { Op } = require('sequelize');
-const { sequelize, Payment, Order } = require('../../models');
+const { sequelize, Payment, Order, Invoice } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const momoProvider = require('./providers/momo.provider');
 const zalopayProvider = require('./providers/zalopay.provider');
@@ -80,6 +80,7 @@ const createPaymentSession = async (req, res, next) => {
     if (target.order?.service_type === 'tour' || target.order?.service_type === 'car') {
       throw createError('Dịch vụ Tour/Thuê xe thanh toán trực tiếp cho đối tác, không hỗ trợ thanh toán online qua khách sạn.', 400);
     }
+    await paymentService.assertGuestPaymentAccess(req, target);
     if (target.order?.payment_status === 'PAID') {
       throw createError('Đơn hàng đã được thanh toán', 409);
     }
@@ -203,7 +204,14 @@ const createQrPayment = async (req, res, next) => {
     const numAmount = Number(amount);
     if (!Number.isFinite(numAmount) || numAmount <= 0) throw createError('amount phải là số dương', 400);
 
-    const target = await paymentService.resolvePaymentTarget(orderId, numAmount);
+    const target = await paymentService.resolveOrderOrBooking(orderId);
+    await paymentService.assertGuestPaymentAccess(req, target);
+    if (Number(target.amount) !== numAmount) {
+      throw createError(
+        target.order ? 'Số tiền thanh toán không khớp với đơn hàng' : 'Số tiền thanh toán không khớp với đặt phòng',
+        400
+      );
+    }
     const existingPayments = await Payment.findAll({
       where: {
         status: 'Pending',
@@ -286,7 +294,14 @@ const createWalletPayment = async (req, res, next) => {
     const numAmount = Number(amount);
     if (!Number.isFinite(numAmount) || numAmount <= 0) throw createError('amount phải là số dương', 400);
 
-    await paymentService.resolvePaymentTarget(orderId, numAmount);
+    const target = await paymentService.resolveOrderOrBooking(orderId);
+    await paymentService.assertGuestPaymentAccess(req, target);
+    if (Number(target.amount) !== numAmount) {
+      throw createError(
+        target.order ? 'Số tiền thanh toán không khớp với đơn hàng' : 'Số tiền thanh toán không khớp với đặt phòng',
+        400
+      );
+    }
     req.body = { orderId, method: wallet };
     return createPaymentSession(req, {
       json: (payload) => res.json({
@@ -316,23 +331,31 @@ const getPaymentStatus = async (req, res, next) => {
     });
 
     if (!dbPayment && paymentService.isValidOrderIdentifier(identifier)) {
-      let order = null;
-      if (String(identifier).startsWith('ORD-')) {
-        order = await Order.findOne({ where: { order_code: identifier } });
-      } else if (/^\d+$/.test(String(identifier))) {
-        order = await Order.findByPk(Number(identifier));
-      }
-      if (order) {
-        dbPayment = await Payment.findOne({
-          where: { order_id: order.id },
-          order: [['id', 'DESC']],
-        });
-      }
+      const target = await paymentService.resolveOrderOrBooking(identifier);
+      dbPayment = await Payment.findOne({
+        where: target.orderDbId
+          ? { order_id: target.orderDbId }
+          : { invoice_id: target.invoiceId },
+        order: [['id', 'DESC']],
+      });
     }
 
     if (!dbPayment) throw createError('Không tìm thấy giao dịch', 404);
 
     const metadata = paymentService.parsePaymentMetadata(dbPayment.notes);
+    let accessTarget;
+    const targetIdentifier = metadata.orderId || dbPayment.order_id;
+    if (targetIdentifier) {
+      accessTarget = await paymentService.resolveOrderOrBooking(targetIdentifier);
+    } else if (dbPayment.invoice_id) {
+      const invoice = await Invoice.findByPk(dbPayment.invoice_id);
+      if (invoice) {
+        accessTarget = await paymentService.resolveOrderOrBooking(`BK${invoice.booking_id}`);
+      }
+    }
+    if (!accessTarget) throw createError('Không tìm thấy đơn hàng hoặc đặt phòng', 404);
+    await paymentService.assertGuestPaymentAccess(req, accessTarget);
+
     const expiresAtRaw = dbPayment.expires_at || metadata.expiresAt;
     const isExpired = dbPayment.payment_method !== 'QRCode' &&
       dbPayment.status === 'Pending' &&
@@ -562,6 +585,8 @@ const confirmPaymentByStaff = async (req, res, next) => {
 
     const updated = await paymentService.markPaid(paymentId, {
       confirmedBy: req.user.id,
+      confirmedByRole: req.user.role?.name,
+      ip: req.ip,
       bankReference,
       note,
       raw: bankReference || note ? { bankReference, note } : undefined,

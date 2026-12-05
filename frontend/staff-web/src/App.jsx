@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from './api';
 import DefaultLayout from './layout/DefaultLayout';
+import PasswordChangeGate from './components/PasswordChangeGate';
 
 const STAFF_ROLES = new Set(['Admin', 'Receptionist']);
 const STAFF_ACCESS_MESSAGE = 'Tài khoản này không có quyền truy cập hệ thống nhân viên.';
@@ -66,18 +67,6 @@ export default function App() {
 
 
 
-  const [housekeeping, setHousekeeping] = useState([
-    { id: 1, roomNumber: '103', taskType: 'Dọn dẹp phòng check-out', priority: 'High', status: 'InProgress', assignedTo: 'Trần Thị B', note: 'Khách yêu cầu dọn trước 14:00' },
-    { id: 2, roomNumber: '202', taskType: 'Sửa điều hòa hỏng', priority: 'Urgent', status: 'Pending', assignedTo: 'Lê Văn C', note: 'Báo hỏng chảy nước' },
-    { id: 3, roomNumber: '101', taskType: 'Thay ga giường & bổ sung nước', priority: 'Normal', status: 'Completed', assignedTo: 'Nguyễn Văn A', note: 'Khách ở gia hạn' },
-  ]);
-
-  const [serviceOrders, setServiceOrders] = useState([
-    { id: 'SO-501', roomNumber: '101', items: '2x Bò Bít Tết Wagyu, 1x Vang Đỏ Merlot', amount: 1850000, status: 'Preparing', createdAt: '11:20' },
-    { id: 'SO-502', roomNumber: '301', items: 'Dịch vụ Giặt Ủi Veston Lux', amount: 450000, status: 'Completed', createdAt: '10:05' },
-    { id: 'SO-503', roomNumber: '201', items: '1x Spa Massage Body (60p)', amount: 1200000, status: 'Pending', createdAt: '11:40' },
-  ]);
-
   const handleLogin = async (e) => {
     e.preventDefault();
     setLoginError('');
@@ -138,14 +127,6 @@ export default function App() {
     setRooms(rooms.map(r => r.id === roomId ? { ...r, status: newStatus } : r));
   };
 
-  const updateTaskStatus = (taskId, newStatus) => {
-    setHousekeeping(housekeeping.map(t => t.id === taskId ? { ...t, status: newStatus } : t));
-  };
-
-  const updateServiceStatus = (serviceId, newStatus) => {
-    setServiceOrders(serviceOrders.map(s => s.id === serviceId ? { ...s, status: newStatus } : s));
-  };
-
   if (!user) {
     return (
       <div className="login-wrapper">
@@ -199,16 +180,26 @@ export default function App() {
     );
   }
 
+  if (user.must_change_password) {
+    return (
+      <PasswordChangeGate
+        user={user}
+        onChanged={(updatedUser) => {
+          localStorage.setItem('luxstay_user', JSON.stringify(updatedUser));
+          localStorage.setItem('hotel_user', JSON.stringify(updatedUser));
+          setUser(updatedUser);
+        }}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   return (
     <DefaultLayout
       user={user}
       onLogout={handleLogout}
       rooms={rooms}
-      housekeeping={housekeeping}
-      serviceOrders={serviceOrders}
       onUpdateRoomStatus={updateRoomStatus}
-      onUpdateTaskStatus={updateTaskStatus}
-      onUpdateServiceStatus={updateServiceStatus}
       onCreateBooking={handleCreateBooking}
     />
   );

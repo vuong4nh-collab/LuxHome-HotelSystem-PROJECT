@@ -12,7 +12,8 @@ router.get('/:id', ctrl.getRoomById);
 // Staff only
 router.use(authenticate);
 router.post('/types', authorize('Admin'), ctrl.createRoomType);
-router.post('/', authorize('Admin','Receptionist'), ctrl.createRoom);
+router.patch('/types/:id/price', authorize('Admin'), ctrl.updateRoomTypePrice);
+router.post('/', authorize('Admin'), ctrl.createRoom);
 router.put('/:id', authorize('Admin'), ctrl.updateRoom);
 router.patch('/:id/status', authorize('Admin','Receptionist'), ctrl.updateRoomStatus);
 router.delete('/:id', authorize('Admin'), ctrl.deleteRoom);

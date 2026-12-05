@@ -1,6 +1,8 @@
 const { Op } = require('sequelize');
-const { Room, RoomType, Booking, HotelBranch } = require('../../models');
+const { sequelize, Room, RoomType, Booking, HotelBranch } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const { parseVndPrice } = require('../../utils/price');
+const { writeAuditLog } = require('../../services/auditLog.service');
 
 // GET /api/rooms
 const getAllRooms = async (req, res, next) => {
@@ -84,7 +86,27 @@ const getRoomById = async (req, res, next) => {
 // POST /api/rooms
 const createRoom = async (req, res, next) => {
   try {
-    const room = await Room.create(req.body);
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      throw createError('Room data must be an object', 400);
+    }
+
+    const allowedFields = [
+      'room_type_id',
+      'hotel_branch_id',
+      'room_number',
+      'floor',
+      'status',
+      'description',
+      'image_url',
+      'is_active',
+      'notes',
+    ];
+    const roomData = {};
+    allowedFields.forEach((field) => {
+      if (req.body[field] !== undefined) roomData[field] = req.body[field];
+    });
+
+    const room = await Room.create(roomData);
     const fullRoom = await Room.findByPk(room.id, { include: [{ model: RoomType, as: 'roomType' }] });
     res.status(201).json({ success: true, message: 'Room created', data: fullRoom });
   } catch (err) { next(err); }
@@ -135,10 +157,84 @@ const getRoomTypes = async (req, res, next) => {
 
 // POST /api/rooms/types
 const createRoomType = async (req, res, next) => {
+  let transaction;
   try {
-    const type = await RoomType.create(req.body);
+    transaction = await sequelize.transaction();
+    const body = req.body || {};
+    const price = parseVndPrice(body.base_price);
+    if (typeof body.name !== 'string' || body.name.trim().length < 1 || body.name.trim().length > 50) {
+      throw createError('Tên loại phòng không hợp lệ', 400);
+    }
+    const allowedFields = ['name', 'description', 'max_guests', 'amenities', 'image_url'];
+    const typeData = {};
+    allowedFields.forEach((field) => {
+      if (body[field] !== undefined) typeData[field] = field === 'name' ? body[field].trim() : body[field];
+    });
+    typeData.base_price = price;
+    const type = await RoomType.create(typeData, { transaction });
+    await writeAuditLog({
+      actorId: req.user.id,
+      actorRole: req.user.role?.name,
+      action: 'CREATE_ROOM_TYPE',
+      entityType: 'room_type',
+      entityId: type.id,
+      newValue: { name: type.name, base_price: price },
+      ip: req.ip,
+      transaction,
+    });
+    await transaction.commit();
     res.status(201).json({ success: true, message: 'Room type created', data: type });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
 };
 
-module.exports = { getAllRooms, getAvailableRooms, getRoomById, createRoom, updateRoom, updateRoomStatus, deleteRoom, getRoomTypes, createRoomType };
+const updateRoomTypePrice = async (req, res, next) => {
+  let transaction;
+  try {
+    transaction = await sequelize.transaction();
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) throw createError('Mã loại phòng không hợp lệ', 400);
+    const price = parseVndPrice(req.body?.price);
+    const type = await RoomType.findByPk(id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!type) throw createError('Room type not found', 404);
+
+    const oldPrice = Number(type.base_price);
+    if (oldPrice !== price) {
+      await type.update({ base_price: price }, { transaction });
+      await writeAuditLog({
+        actorId: req.user.id,
+        actorRole: req.user.role?.name,
+        action: 'UPDATE_ROOM_TYPE_PRICE',
+        entityType: 'room_type',
+        entityId: type.id,
+        oldValue: { base_price: oldPrice },
+        newValue: { base_price: price },
+        ip: req.ip,
+        transaction,
+      });
+    }
+    await transaction.commit();
+    res.json({ success: true, data: type });
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
+};
+
+module.exports = {
+  getAllRooms,
+  getAvailableRooms,
+  getRoomById,
+  createRoom,
+  updateRoom,
+  updateRoomStatus,
+  deleteRoom,
+  getRoomTypes,
+  createRoomType,
+  updateRoomTypePrice,
+};

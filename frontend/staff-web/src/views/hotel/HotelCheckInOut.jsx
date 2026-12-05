@@ -250,26 +250,30 @@ export default function HotelCheckInOut() {
 
         {loading && <p className="text-muted">Đang tải...</p>}
         {results.length > 0 && (
-          <div className="flow-list">
-            {results.map((booking) => (
-              <button
-                type="button"
-                key={booking.id}
-                className="flow-item"
-                onClick={() => selectBooking(booking.id)}
-                style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
-              >
-                <span>
-                  <strong>{booking.short_code || booking.booking_code} · {booking.guest_name || 'Khách lưu trú'}</strong>
-                  <span style={{ display: 'block' }}>
-                    {booking.room_type || 'Chưa rõ loại phòng'} · Nhận {booking.checkin_date} · Trả {booking.checkout_date}
-                    {booking.phone_last4 ? ` · SĐT ***${booking.phone_last4}` : ''}
+          <>
+            <p className="text-muted">Đối chiếu ngày đặt, ngày lưu trú và loại phòng trước khi mở đơn.</p>
+            <div className="flow-list">
+              {results.map((booking) => (
+                <button
+                  type="button"
+                  key={booking.id}
+                  className="flow-item"
+                  onClick={() => selectBooking(booking.id)}
+                  style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
+                >
+                  <span>
+                    <strong>{booking.short_code || booking.booking_code} · {booking.guest_name || 'Khách lưu trú'}</strong>
+                    <span style={{ display: 'block' }}>
+                      Đặt {booking.booking_date?.slice(0, 10) || '—'} · {booking.room_type || 'Chưa rõ loại phòng'}
+                      {' · '}Nhận {booking.checkin_date} · Trả {booking.checkout_date}
+                      {booking.phone_last4 ? ` · SĐT ***${booking.phone_last4}` : ''}
+                    </span>
                   </span>
-                </span>
-                <span>{STATUS_LABEL[booking.status] || booking.status}</span>
-              </button>
-            ))}
-          </div>
+                  <span>{STATUS_LABEL[booking.status] || booking.status}</span>
+                </button>
+              ))}
+            </div>
+          </>
         )}
         {query.trim().length >= 3 && !loading && results.length === 0 && (
           <p className="text-muted">Không tìm thấy đơn đang hoạt động. Thử tra cứu bằng số điện thoại.</p>

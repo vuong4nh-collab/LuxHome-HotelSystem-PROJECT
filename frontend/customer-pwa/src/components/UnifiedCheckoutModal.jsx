@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import api from '../api';
 import AccessibleDialog from './AccessibleDialog.jsx';
+import { paymentAccessConfig, storePaymentAccessToken } from '../paymentAccess';
 
 const PAYMENT_METHODS = [
   { id: 'BankTransfer', name: 'Chuyển Khoản Ngân Hàng (VietQR)', icon: QrCode, desc: 'Quét mã QR động với đúng số tiền & nội dung' },
@@ -29,6 +30,7 @@ export default function UnifiedCheckoutModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdOrder, setCreatedOrder] = useState(null);
+  const [paymentAccessToken, setPaymentAccessToken] = useState('');
   const [paymentSession, setPaymentSession] = useState(null);
   const [paymentError, setPaymentError] = useState('');
   const [paymentStatus, setPaymentStatus] = useState('pending'); // pending | success | failed | expired
@@ -45,7 +47,7 @@ export default function UnifiedCheckoutModal({
 
   const totalAmount = items.reduce((sum, it) => sum + Number(it.totalPrice || 0), 0);
 
-  const initiateGatewayPayment = async (order, method) => {
+  const initiateGatewayPayment = async (order, method, accessToken = paymentAccessToken) => {
     setPaymentError('');
     const methodMap = {
       BankTransfer: 'vietqr',
@@ -59,8 +61,9 @@ export default function UnifiedCheckoutModal({
       const payRes = await api.post('/payments/create', {
         orderId: order.order_code,
         method: apiMethod,
-      });
+      }, paymentAccessConfig(accessToken));
       const session = payRes.data?.data;
+      storePaymentAccessToken(session?.paymentId, accessToken);
       setPaymentSession(session);
       setPaymentStatus('pending');
 
@@ -86,7 +89,10 @@ export default function UnifiedCheckoutModal({
 
     const poll = async () => {
       try {
-        const { data } = await api.get(`/payments/${encodeURIComponent(paymentSession.paymentId)}/status`);
+        const { data } = await api.get(
+          `/payments/${encodeURIComponent(paymentSession.paymentId)}/status`,
+          paymentAccessConfig(paymentAccessToken)
+        );
         const st = String(data?.data?.status || '').toLowerCase();
         if (!cancelled && st) {
           setPaymentStatus(st);
@@ -105,7 +111,7 @@ export default function UnifiedCheckoutModal({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [paymentSession, paymentStatus]);
+  }, [paymentSession, paymentStatus, paymentAccessToken]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -171,12 +177,14 @@ export default function UnifiedCheckoutModal({
         headers: { 'Idempotency-Key': idempotencyRequest.current.key },
       });
       const order = res.data?.data;
+      const accessToken = res.data?.paymentAccessToken || '';
+      setPaymentAccessToken(accessToken);
       setCreatedOrder(order);
       idempotencyRequest.current = { fingerprint: null, key: null };
       if (onSuccess) onSuccess(order);
 
       if (selectedPayment !== 'Cash' && order?.order_code) {
-        await initiateGatewayPayment(order, selectedPayment);
+        await initiateGatewayPayment(order, selectedPayment, accessToken);
       }
     } catch (err) {
       console.error('Checkout error:', err);

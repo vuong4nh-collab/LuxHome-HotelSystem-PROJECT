@@ -35,7 +35,7 @@ Hệ thống chỉ có 3 role:
 | **Receptionist** | Vận hành đặt phòng, check-in/out, phòng, dịch vụ, buồng phòng, hóa đơn và thanh toán tại quầy |
 | **Customer** | Sử dụng Customer PWA, quản lý hồ sơ và chỉ xem các đặt phòng/đơn hàng của mình |
 
-Staff Web chỉ cho phép **Admin** và **Receptionist** đăng nhập. Dashboard quản trị chỉ dành cho Admin.
+Staff Web chỉ cho phép **Admin** và **Receptionist** đăng nhập. Chỉ Admin được quản lý tài khoản nhân viên, cập nhật giá và xem audit log; Receptionist không có quyền gọi các API quản trị này. Nhân viên mới nhận mật khẩu tạm một lần và phải đổi mật khẩu trước khi sử dụng các chức năng khác. Giá và tổng tiền đã lưu trên booking/order không thay đổi khi bảng giá được cập nhật.
 
 Khi nâng cấp dữ liệu từ các role cũ, migration giữ nguyên tài khoản và ánh xạ:
 `Manager`, `ChainAdmin`, `AreaManager`, `PropertyManager` → `Admin`;
@@ -53,9 +53,12 @@ git clone <url_repo>
 cd HotelManagement
 
 # 2. Tạo file môi trường từ file mẫu
+cp .env.example .env
 cp backend/.env.example backend/.env
 cp frontend/staff-web/.env.example frontend/staff-web/.env
 cp frontend/customer-pwa/.env.example frontend/customer-pwa/.env
+# Generate a random JWT_SECRET and set it in the root .env file before starting.
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 # 3. Khởi chạy Docker
 docker-compose up -d --build
@@ -66,12 +69,16 @@ Sau khi các container hoàn tất khởi động:
 - 📱 **Customer PWA (Khách hàng):** http://localhost:3002
 - ⚡ **Backend API Server:** http://localhost:5000/api
 
-Docker tự chạy migrations khi khởi tạo database volume mới. Với volume đã tồn tại, các script trong `docker-entrypoint-initdb.d` không tự chạy lại. Để áp dụng migration role lên database cũ bằng Docker:
+Docker tự chạy migrations khi khởi tạo database volume mới. Với volume đã tồn tại, các script trong `docker-entrypoint-initdb.d` không tự chạy lại. Để áp dụng migration trên database cũ bằng Docker, copy và chạy migration tương ứng; ví dụ:
 
 ```powershell
 docker compose cp .\database\migrations\013_consolidate_three_roles.sql db:/tmp/013_consolidate_three_roles.sql
 docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" < /tmp/013_consolidate_three_roles.sql'
 docker compose exec -T db rm /tmp/013_consolidate_three_roles.sql
+
+docker compose cp .\database\migrations\018_admin_staff_pricing_audit.sql db:/tmp/018_admin_staff_pricing_audit.sql
+docker compose exec -T db sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" hotel_management < /tmp/018_admin_staff_pricing_audit.sql'
+docker compose exec -T db rm /tmp/018_admin_staff_pricing_audit.sql
 ```
 
 ---
@@ -93,12 +100,15 @@ mysql -u root -p hotel_management < database/migrations/012_payment_provider_fie
 mysql -u root -p hotel_management < database/migrations/013_consolidate_three_roles.sql
 mysql -u root -p hotel_management < database/migrations/014_partner_tour_car_requests.sql
 mysql -u root -p hotel_management < database/migrations/015_checkin_checkout_flow.sql
+mysql -u root -p hotel_management < database/migrations/016_guest_payment_access_tokens.sql
+mysql -u root -p hotel_management < database/migrations/017_remove_booking_qr_tokens.sql
+mysql -u root -p hotel_management < database/migrations/018_admin_staff_pricing_audit.sql
 
 # 2. Chạy Backend API (Cửa sổ Terminal 1)
 cd backend
 npm install   # 👈 Bổ sung lệnh này
 cp .env.example .env
-# Đặt JWT_SECRET, PAYMENT_WEBHOOK_SECRET và ID_ENC_KEY riêng cho môi trường triển khai.
+# Đặt JWT_SECRET ngẫu nhiên (tối thiểu 32 ký tự), PAYMENT_WEBHOOK_SECRET và ID_ENC_KEY riêng cho môi trường triển khai.
 npm run dev
 
 # 3. Chạy Staff Web (Cửa sổ Terminal 2)
@@ -143,9 +153,14 @@ Dự án đã tích hợp sẵn luồng **CI/CD tự động** thông qua GitHub
 ## 🛠️ Danh Sách API Chi Tiết (Backend Endpoints)
 
 - **Auth**: `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
+- **Đổi mật khẩu nhân viên**: `PUT /api/auth/change-password` (nhân viên dùng mật khẩu tạm phải đổi trước khi truy cập chức năng khác)
+- **Quản lý nhân viên (Admin)**: `GET/POST /api/staff`, `PATCH /api/staff/:id`, `PATCH /api/staff/:id/status`, `POST /api/staff/:id/reset-password`
+- **Quản lý giá (Admin)**: `PATCH /api/rooms/types/:id/price`, `PATCH /api/services/:id/price`; giá booking/order đã tạo được giữ snapshot
+- **Audit log**: `GET /api/audit-logs` (Admin; lọc theo actor, action và thời gian; không có API sửa/xóa)
 - **Phòng**: `GET /api/rooms/available`, `POST /api/rooms`, `PATCH /api/rooms/:id/status`
 - **Đặt Phòng**: `POST /api/bookings`, `PUT /api/bookings/:id/cancel`, `GET /api/bookings/:id`
-- **Check-in / Check-out**: `POST /api/checkin/:bookingId`, `POST /api/checkout/:bookingId`
+- **Tra cứu nhận phòng**: `GET /api/bookings/staff/lookup`, `POST /api/bookings/lookup` (chỉ Admin/Lễ tân; giới hạn tần suất)
+- **Check-in / Check-out**: `POST /api/checkin/:bookingId`, `POST /api/checkout/:bookingId` (chỉ Admin/Lễ tân; tra cứu thủ công bằng mã đơn, short_code, SĐT, họ tên hoặc email)
 - **Buồng Phòng**: `GET /api/housekeeping/tasks`, `PATCH /api/housekeeping/tasks/:id/status`
 - **Order Dịch Vụ**: `GET /api/services`, `POST /api/service-orders`
 - **Hóa Đơn & Thanh Toán**: `GET /api/invoices/:bookingId`, `POST /api/invoices/:id/pay`
@@ -158,5 +173,6 @@ Dự án đã tích hợp sẵn luồng **CI/CD tự động** thông qua GitHub
 
 1. **Dashboard Realtime**: Theo dõi tỷ lệ lấp đầy phòng, doanh thu trong ngày và số lượt Check-in/out.
 2. **Sơ Đồ Phòng Trực Quan**: Phân loại theo tầng và mã màu trạng thái (Available, Occupied, Dirty, Maintenance).
-3. **PWA Mobile**: Khách hàng có thể quét mã QR mở phòng, gọi đồ ăn bít tết/rượu vang tận phòng, xem tổng chi phí tức thì.
+3. **PWA Mobile**: Khách hàng theo dõi đơn và nhận mã đơn, short_code để xuất trình tại lễ tân; check-in/check-out do Admin/Lễ tân thực hiện trên website nhân viên, không dùng QR hay quét camera.
 4. **Quy trình Check-out tự động**: Tính toán tiền phòng + phí dịch vụ phát sinh - tiền cọc và in hóa đơn giao dịch chuẩn nét.
+5. **Quản trị có kiểm soát**: Admin quản lý tài khoản nhân viên, cập nhật giá và tra cứu audit log; các thao tác thay đổi giá và quyền được ghi log trong transaction.

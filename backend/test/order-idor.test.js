@@ -9,7 +9,19 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { getOrderById, cancelOrder, payOrder, getAllOrders } = require('../src/modules/orders/orders.controller');
-const { sequelize, Order, Customer, Booking, TourBooking, CarRentalBooking, TourSchedule, Room, Payment } = require('../src/models');
+const {
+  sequelize,
+  Order,
+  Customer,
+  Booking,
+  TourBooking,
+  CarRentalBooking,
+  TourSchedule,
+  Room,
+  Payment,
+  GuestPaymentToken,
+} = require('../src/models');
+const { hashAccessToken } = require('../src/services/guestPaymentAccess.service');
 
 // ─── helpers ───────────────────────────────────────────────────────────────
 const makeRes = () => {
@@ -66,11 +78,22 @@ test('getAllOrders: Customer role is restricted to their own customer_id', async
   }
 });
 
+test('getAllOrders: unauthenticated callers cannot search orders by contact details', async () => {
+  let caughtError;
+  await getAllOrders(
+    { query: { email: 'guest@example.com', phone: '0900000000' } },
+    makeRes(),
+    (error) => { caughtError = error; }
+  );
+  assert.equal(caughtError.statusCode, 401);
+});
+
 // ─── getOrderById: Customer blocked from other customer's order ────────────
 test('getOrderById: Customer cannot view another customer\'s order (403)', async () => {
   const originals = {
     orderFindOne: Order.findOne,
     customerFindOne: Customer.findOne,
+    guestTokenFindOne: GuestPaymentToken.findOne,
   };
 
   Order.findOne = async () => ({
@@ -78,6 +101,7 @@ test('getOrderById: Customer cannot view another customer\'s order (403)', async
     customer_id: 999, // different customer
   });
   Customer.findOne = async () => ({ id: 42 }); // current user is customer 42
+  GuestPaymentToken.findOne = async () => null;
 
   try {
     let caughtError;
@@ -95,6 +119,7 @@ test('getOrderById: Customer cannot view another customer\'s order (403)', async
   } finally {
     Order.findOne = originals.orderFindOne;
     Customer.findOne = originals.customerFindOne;
+    GuestPaymentToken.findOne = originals.guestTokenFindOne;
   }
 });
 
@@ -103,6 +128,7 @@ test('getOrderById: Customer can view their own order (200)', async () => {
   const originals = {
     orderFindOne: Order.findOne,
     customerFindOne: Customer.findOne,
+    guestTokenFindOne: GuestPaymentToken.findOne,
   };
 
   Order.findOne = async () => ({
@@ -110,6 +136,7 @@ test('getOrderById: Customer can view their own order (200)', async () => {
     customer_id: 42,
   });
   Customer.findOne = async () => ({ id: 42 });
+  GuestPaymentToken.findOne = async () => null;
 
   try {
     const res = makeRes();
@@ -127,12 +154,84 @@ test('getOrderById: Customer can view their own order (200)', async () => {
   } finally {
     Order.findOne = originals.orderFindOne;
     Customer.findOne = originals.customerFindOne;
+    GuestPaymentToken.findOne = originals.guestTokenFindOne;
+  }
+});
+
+test('getOrderById: guest contact details do not replace the scoped access token', async () => {
+  const originals = {
+    orderFindOne: Order.findOne,
+    guestTokenFindOne: GuestPaymentToken.findOne,
+  };
+  Order.findOne = async () => ({
+    id: 10,
+    customer_id: 42,
+    contact_email: 'guest@example.com',
+    contact_phone: '0900000000',
+  });
+  GuestPaymentToken.findOne = async () => null;
+
+  try {
+    let caughtError;
+    await getOrderById(
+      {
+        params: { id: '10' },
+        query: { email: 'guest@example.com' },
+        headers: { 'x-guest-phone': '0900000000' },
+      },
+      makeRes(),
+      (error) => { caughtError = error; }
+    );
+    assert.equal(caughtError.statusCode, 403);
+  } finally {
+    Order.findOne = originals.orderFindOne;
+    GuestPaymentToken.findOne = originals.guestTokenFindOne;
+  }
+});
+
+test('getOrderById: guest can access the exact order with its valid scoped token', async () => {
+  const originals = {
+    orderFindOne: Order.findOne,
+    guestTokenFindOne: GuestPaymentToken.findOne,
+  };
+  const token = 'guest-order-capability';
+  let tokenWhere;
+  Order.findOne = async () => ({ id: 10, customer_id: 42 });
+  GuestPaymentToken.findOne = async ({ where }) => {
+    tokenWhere = where;
+    return { id: 1 };
+  };
+
+  try {
+    const res = makeRes();
+    await getOrderById(
+      {
+        params: { id: '10' },
+        headers: { 'x-payment-access-token': token },
+      },
+      res,
+      (error) => { throw error; }
+    );
+
+    assert.equal(res._body.success, true);
+    assert.equal(tokenWhere.token_hash, hashAccessToken(token));
+    assert.equal(tokenWhere.resource_type, 'order');
+    assert.equal(tokenWhere.resource_id, 10);
+    assert.ok(tokenWhere.expires_at);
+  } finally {
+    Order.findOne = originals.orderFindOne;
+    GuestPaymentToken.findOne = originals.guestTokenFindOne;
   }
 });
 
 // ─── cancelOrder: Customer blocked from cancelling another's order ─────────
 test('cancelOrder: Customer cannot cancel another customer\'s order (403)', async () => {
-  const originals = { transaction: null, orderFindOne: Order.findOne, customerFindOne: Customer.findOne };
+  const originals = {
+    transaction: null,
+    orderFindOne: Order.findOne,
+    customerFindOne: Customer.findOne,
+    guestTokenFindOne: GuestPaymentToken.findOne,
+  };
   const t = makeTransaction(originals);
 
   Order.findOne = async () => ({
@@ -145,6 +244,7 @@ test('cancelOrder: Customer cannot cancel another customer\'s order (403)', asyn
     payments: [],
   });
   Customer.findOne = async () => ({ id: 42 });
+  GuestPaymentToken.findOne = async () => null;
 
   try {
     let caughtError;
@@ -166,6 +266,98 @@ test('cancelOrder: Customer cannot cancel another customer\'s order (403)', asyn
     sequelize.transaction = originals.transaction;
     Order.findOne = originals.orderFindOne;
     Customer.findOne = originals.customerFindOne;
+    GuestPaymentToken.findOne = originals.guestTokenFindOne;
+  }
+});
+
+test('cancelOrder: guest cannot cancel with only matching email or phone', async () => {
+  const originals = {
+    transaction: null,
+    orderFindOne: Order.findOne,
+    guestTokenFindOne: GuestPaymentToken.findOne,
+  };
+  const transaction = makeTransaction(originals);
+  Order.findOne = async () => ({
+    id: 5,
+    customer_id: 42,
+    contact_email: 'guest@example.com',
+    contact_phone: '0900000000',
+    order_status: 'PENDING',
+    hotelBookings: [],
+    tourBookings: [],
+    carRentals: [],
+    payments: [],
+  });
+  GuestPaymentToken.findOne = async () => null;
+
+  try {
+    let caughtError;
+    await cancelOrder(
+      {
+        params: { id: '5' },
+        body: { email: 'guest@example.com' },
+        headers: { 'x-guest-phone': '0900000000' },
+      },
+      makeRes(),
+      (error) => { caughtError = error; }
+    );
+    assert.equal(caughtError.statusCode, 403);
+    assert.equal(transaction.finished, 'rollback');
+  } finally {
+    sequelize.transaction = originals.transaction;
+    Order.findOne = originals.orderFindOne;
+    GuestPaymentToken.findOne = originals.guestTokenFindOne;
+  }
+});
+
+test('cancelOrder: guest can cancel the exact order with its valid scoped token', async () => {
+  const originals = {
+    transaction: null,
+    orderFindOne: Order.findOne,
+    guestTokenFindOne: GuestPaymentToken.findOne,
+  };
+  const transaction = makeTransaction(originals);
+  const token = 'guest-order-cancel-capability';
+  let tokenWhere;
+  const order = {
+    id: 5,
+    customer_id: 42,
+    order_status: 'PENDING',
+    payment_status: 'UNPAID',
+    hotelBookings: [],
+    tourBookings: [],
+    carRentals: [],
+    payments: [],
+    async update(data) { Object.assign(this, data); },
+  };
+  Order.findOne = async () => order;
+  GuestPaymentToken.findOne = async ({ where }) => {
+    tokenWhere = where;
+    return { id: 1 };
+  };
+
+  try {
+    const res = makeRes();
+    await cancelOrder(
+      {
+        params: { id: '5' },
+        body: {},
+        headers: { 'x-payment-access-token': token },
+      },
+      res,
+      (error) => { throw error; }
+    );
+
+    assert.equal(res._status, 200);
+    assert.equal(order.order_status, 'CANCELLED');
+    assert.equal(transaction.finished, 'commit');
+    assert.equal(tokenWhere.token_hash, hashAccessToken(token));
+    assert.equal(tokenWhere.resource_type, 'order');
+    assert.equal(tokenWhere.resource_id, 5);
+  } finally {
+    sequelize.transaction = originals.transaction;
+    Order.findOne = originals.orderFindOne;
+    GuestPaymentToken.findOne = originals.guestTokenFindOne;
   }
 });
 

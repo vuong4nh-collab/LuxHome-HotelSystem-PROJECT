@@ -92,6 +92,7 @@ const User = sequelize.define('User', {
   email: { type: DataTypes.STRING(100), allowNull: false, unique: true },
   phone: DataTypes.STRING(20),
   password_hash: { type: DataTypes.STRING(255), allowNull: false },
+  must_change_password: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   avatar_url: DataTypes.STRING(255),
   is_active: { type: DataTypes.BOOLEAN, defaultValue: true },
   last_login: DataTypes.DATE,
@@ -193,15 +194,6 @@ Booking.beforeValidate((booking) => {
   }
 });
 
-const BookingQRToken = sequelize.define('BookingQRToken', {
-  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  booking_id: { type: DataTypes.INTEGER, allowNull: false },
-  token_hash: { type: DataTypes.STRING(128), allowNull: false, unique: true },
-  valid_from: { type: DataTypes.DATE, allowNull: false },
-  valid_until: { type: DataTypes.DATE, allowNull: false },
-  used_at: DataTypes.DATE,
-}, { tableName: 'booking_qr_tokens', timestamps: false });
-
 const StayRegistration = sequelize.define('StayRegistration', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
   booking_id: { type: DataTypes.INTEGER, allowNull: false },
@@ -221,11 +213,14 @@ const StayRegistration = sequelize.define('StayRegistration', {
 
 const AuditLog = sequelize.define('AuditLog', {
   id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
-  actor_id: { type: DataTypes.INTEGER, allowNull: true, field: 'user_id' },
-  action: { type: DataTypes.STRING(50), allowNull: false },
-  entity: { type: DataTypes.STRING(50), field: 'entity_type' },
+  actor_id: { type: DataTypes.INTEGER, allowNull: true },
+  actor_role: { type: DataTypes.STRING(30), allowNull: true },
+  action: { type: DataTypes.STRING(100), allowNull: false },
+  entity_type: { type: DataTypes.STRING(50) },
   entity_id: DataTypes.INTEGER,
-  detail: { type: DataTypes.JSON, field: 'new_values' },
+  old_value: DataTypes.JSON,
+  new_value: DataTypes.JSON,
+  ip: { type: DataTypes.STRING(45), allowNull: true },
   created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
 }, { tableName: 'audit_logs', timestamps: false });
 
@@ -559,6 +554,18 @@ const EmailOtp = sequelize.define('EmailOtp', {
   created_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW },
 }, { tableName: 'email_otps', updatedAt: false });
 
+const GuestPaymentToken = sequelize.define('GuestPaymentToken', {
+  id: { type: DataTypes.INTEGER, primaryKey: true, autoIncrement: true },
+  token_hash: { type: DataTypes.CHAR(64), allowNull: false, unique: true },
+  resource_type: { type: DataTypes.ENUM('booking', 'order'), allowNull: false },
+  resource_id: { type: DataTypes.INTEGER, allowNull: false },
+  expires_at: { type: DataTypes.DATE, allowNull: false },
+}, {
+  tableName: 'guest_payment_tokens',
+  createdAt: 'created_at',
+  updatedAt: false,
+});
+
 // ════════════════════════════════════════════════════════════
 // ASSOCIATIONS
 // ════════════════════════════════════════════════════════════
@@ -598,8 +605,6 @@ Room.hasMany(Booking, { foreignKey: 'room_id' });
 Booking.belongsTo(Room, { foreignKey: 'room_id', as: 'room' });
 HotelBranch.hasMany(Booking, { foreignKey: 'hotel_branch_id', as: 'bookings' });
 Booking.belongsTo(HotelBranch, { foreignKey: 'hotel_branch_id', as: 'branch' });
-Booking.hasMany(BookingQRToken, { foreignKey: 'booking_id', as: 'qrTokens' });
-BookingQRToken.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' });
 Booking.hasMany(StayRegistration, { foreignKey: 'booking_id', as: 'stayRegistrations' });
 StayRegistration.belongsTo(Booking, { foreignKey: 'booking_id', as: 'booking' });
 Booking.hasMany(AuditLog, { foreignKey: 'entity_id', constraints: false, as: 'auditLogs' });
@@ -705,7 +710,7 @@ module.exports = {
   HotelChain, Hotel, HotelBranch, City, Location, HotelLocation,
   Role, User, Customer,
   RoomType, Room,
-  Booking, BookingQRToken, StayRegistration, AuditLog,
+  Booking, StayRegistration, AuditLog,
   Service, ServiceOrder, ServiceOrderItem,
   HousekeepingTask,
   Invoice, InvoiceItem, Payment,
@@ -715,5 +720,5 @@ module.exports = {
   AuthRefreshSession,
   Tour, TourSchedule, TourItinerary, TourBooking,
   Car, CarRentalBooking,
-  Partner, PartnerService, ServiceRequest, EmailOtp,
+  Partner, PartnerService, ServiceRequest, EmailOtp, GuestPaymentToken,
 };

@@ -11,16 +11,13 @@ import HotelServices from '../views/hotel/HotelServices';
 import HotelInvoices from '../views/hotel/HotelInvoices';
 import PartnerServiceRequests from '../views/hotel/PartnerServiceRequests';
 import PartnerManagement from '../views/hotel/PartnerManagement';
+import AdminManagement from '../views/admin/AdminManagement';
 
 export default function DefaultLayout({
   user,
   onLogout,
   rooms,
-  housekeeping,
-  serviceOrders,
   onUpdateRoomStatus,
-  onUpdateTaskStatus,
-  onUpdateServiceStatus,
   onCreateBooking,
 }) {
   const [activeNav, setActiveNav] = useState('bookings');
@@ -90,19 +87,9 @@ export default function DefaultLayout({
       case 'checkin':
         return <HotelCheckInOut />;
       case 'housekeeping':
-        return (
-          <HotelHousekeeping
-            housekeeping={housekeeping}
-            onUpdateTaskStatus={onUpdateTaskStatus}
-          />
-        );
+        return <HotelHousekeeping />;
       case 'services':
-        return (
-          <HotelServices
-            serviceOrders={serviceOrders}
-            onUpdateServiceStatus={onUpdateServiceStatus}
-          />
-        );
+        return <HotelServices />;
       case 'invoices':
         return <HotelInvoices />;
       case 'service-requests':
@@ -113,6 +100,14 @@ export default function DefaultLayout({
         ) : (
           <div className="alert alert-danger" role="alert">
             Chỉ quản trị viên (Admin) mới có quyền quản lý đối tác &amp; dịch vụ.
+          </div>
+        );
+      case 'admin':
+        return user?.role === 'Admin' ? (
+          <AdminManagement />
+        ) : (
+          <div className="alert alert-danger" role="alert">
+            Chỉ quản trị viên (Admin) mới có quyền quản lý nhân viên, giá và nhật ký.
           </div>
         );
       default:

@@ -1425,6 +1425,150 @@ button {
   font-family: inherit;
 }
 
+.admin-management-toolbar,
+.admin-pagination,
+.admin-actions,
+.admin-price-editor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-management-toolbar,
+.admin-pagination {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+
+.admin-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-tab {
+  padding: 8px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-color);
+  background: #ffffff;
+}
+
+.admin-tab.active {
+  color: #ffffff;
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.admin-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.admin-filter-row label {
+  display: grid;
+  gap: 5px;
+  min-width: 150px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.admin-audit-filters label {
+  flex: 1 1 150px;
+}
+
+.admin-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.admin-table {
+  width: 100%;
+  min-width: 850px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.admin-table th {
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--text-muted);
+  background: #f8f9fa;
+  border-bottom: 1px solid var(--border-color);
+  white-space: nowrap;
+}
+
+.admin-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #f0f2f5;
+  vertical-align: top;
+}
+
+.admin-actions {
+  flex-wrap: wrap;
+}
+
+.admin-price-editor {
+  min-width: 230px;
+}
+
+.admin-price-editor .form-control {
+  min-width: 120px;
+}
+
+.admin-section-heading {
+  margin: 24px 0 10px;
+  font-size: 16px;
+}
+
+.admin-empty,
+.admin-loading,
+.admin-muted {
+  color: var(--text-muted);
+}
+
+.admin-empty {
+  text-align: center;
+  padding: 18px !important;
+}
+
+.admin-pagination {
+  margin-top: 12px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.admin-audit-values {
+  min-width: 240px;
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+
+.admin-audit-values small {
+  display: block;
+}
+
+.admin-temp-password {
+  display: block;
+  padding: 12px;
+  margin-top: 10px;
+  border-radius: 4px;
+  background: #f2f0f7;
+  color: var(--primary);
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
 /* ================================================================
    LOGIN SCREEN
    ================================================================ */

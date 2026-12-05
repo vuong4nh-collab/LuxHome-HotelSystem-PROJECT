@@ -2,9 +2,17 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { Op } = require('sequelize');
-const { User, Role, Customer, AuthRefreshSession, EmailOtp } = require('../../models');
+const {
+  sequelize,
+  User,
+  Role,
+  Customer,
+  AuthRefreshSession,
+  EmailOtp,
+} = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const emailService = require('../../services/email.service');
+const { writeAuditLog } = require('../../services/auditLog.service');
 
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 phút
 const MAX_OTP_ATTEMPTS = 5;
@@ -44,14 +52,17 @@ const clearAuthCookies = (res) => {
   res.clearCookie(REFRESH_COOKIE, cookieOptions('/api/auth'));
 };
 
-const createRefreshSession = async (userId) => {
+const createRefreshSession = async (userId, transaction) => {
   const refreshToken = crypto.randomBytes(48).toString('base64url');
-  const session = await AuthRefreshSession.create({
+  const sessionData = {
     id: crypto.randomUUID(),
     user_id: userId,
     token_hash: crypto.createHash('sha256').update(refreshToken).digest('hex'),
     expires_at: new Date(Date.now() + REFRESH_TTL_MS),
-  });
+  };
+  const session = transaction
+    ? await AuthRefreshSession.create(sessionData, { transaction })
+    : await AuthRefreshSession.create(sessionData);
   return { refreshToken, sessionId: session.id };
 };
 
@@ -121,11 +132,12 @@ const login = async (req, res, next) => {
       include: [{ model: Role, as: 'role' }],
     });
 
-    if (!user) throw createError('Invalid email or password', 401);
-    if (!user.is_active) throw createError('Account has been deactivated', 403);
-
-    const isMatch = await bcrypt.compare(password, user.password_hash);
-    if (!isMatch) throw createError('Invalid email or password', 401);
+    const isMatch = user
+      ? await bcrypt.compare(password, user.password_hash)
+      : (await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12), false);
+    if (!user || !user.is_active || !isMatch) {
+      throw createError('Invalid email or password', 401);
+    }
 
     await user.update({ last_login: new Date() });
 
@@ -142,6 +154,7 @@ const login = async (req, res, next) => {
           phone: user.phone,
           avatar_url: user.avatar_url,
           role: user.role.name,
+          must_change_password: user.must_change_password,
         },
       },
     });
@@ -166,6 +179,7 @@ const getMe = async (req, res, next) => {
         avatar_url: user.avatar_url,
         role: user.role.name,
         is_active: user.is_active,
+        must_change_password: user.must_change_password,
         last_login: user.last_login,
         customerProfile,
       },
@@ -175,25 +189,49 @@ const getMe = async (req, res, next) => {
 
 // POST /api/auth/change-password
 const changePassword = async (req, res, next) => {
+  let transaction;
   try {
     const { current_password, new_password } = req.body;
-    if (!current_password || typeof new_password !== 'string' || new_password.length < 8 || new_password.length > 72) {
+    if (typeof current_password !== 'string' || current_password.length === 0 || current_password.length > 72 ||
+        typeof new_password !== 'string' || new_password.length < 8 || new_password.length > 72) {
       throw createError('Mật khẩu mới phải có từ 8 đến 72 ký tự', 400);
     }
-    const user = await User.findByPk(req.user.id);
-
+    transaction = await sequelize.transaction();
+    const user = await User.findByPk(req.user.id, {
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    if (!user || !user.is_active) throw createError('User not found or deactivated', 401);
     const isMatch = await bcrypt.compare(current_password, user.password_hash);
     if (!isMatch) throw createError('Current password is incorrect', 400);
 
     const password_hash = await bcrypt.hash(new_password, 12);
-    await user.update({ password_hash });
+    const oldMustChangePassword = user.must_change_password;
+    await user.update({ password_hash, must_change_password: false }, { transaction });
     await AuthRefreshSession.update(
       { revoked_at: new Date() },
-      { where: { user_id: user.id, revoked_at: null } }
+      { where: { user_id: user.id, revoked_at: null }, transaction }
     );
+    const session = await createRefreshSession(user.id, transaction);
+    await writeAuditLog({
+      actorId: user.id,
+      actorRole: req.user.role?.name,
+      action: 'CHANGE_PASSWORD',
+      entityType: 'user',
+      entityId: user.id,
+      oldValue: { must_change_password: oldMustChangePassword },
+      newValue: { must_change_password: false },
+      ip: req.ip,
+      transaction,
+    });
+    await transaction.commit();
+    setAuthCookies(res, generateToken(user.id, session.sessionId), session.refreshToken);
 
     return res.json({ success: true, message: 'Password changed successfully' });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (transaction && !transaction.finished) await transaction.rollback();
+    next(err);
+  }
 };
 
 // POST /api/auth/logout
@@ -340,28 +378,34 @@ const requestEmailOtp = async (req, res, next) => {
       { where: { email: cleanEmail, used_at: null } }
     );
 
-    await EmailOtp.create({
+    const otpRecord = await EmailOtp.create({
       email: cleanEmail,
       otp_hash: otpHash,
       attempts: 0,
       expires_at: expiresAt,
     });
 
-    const mailResult = await emailService.sendOtpEmail({
-      to: cleanEmail,
-      name: existingUser?.full_name || 'Quý khách',
-      otp,
-      expiresMinutes: 10,
-    });
+    let mailResult;
+    try {
+      mailResult = await emailService.sendOtpEmail({
+        to: cleanEmail,
+        name: existingUser?.full_name || 'Quý khách',
+        otp,
+        expiresMinutes: 10,
+      });
+    } catch (error) {
+      await otpRecord.update({ used_at: new Date() });
+      throw createError('Không thể gửi mã OTP lúc này. Vui lòng thử lại sau.', 503);
+    }
 
-    const isDevFallback = process.env.NODE_ENV !== 'production' && !mailResult.sent;
+    if (!mailResult?.sent) {
+      await otpRecord.update({ used_at: new Date() });
+      throw createError('Không thể gửi mã OTP lúc này. Vui lòng thử lại sau.', 503);
+    }
 
     return res.json({
       success: true,
-      message: mailResult.sent
-        ? 'Mã OTP 6 số đã được gửi tới email của bạn (hiệu lực 10 phút).'
-        : 'Mã OTP đã được tạo. Vui lòng kiểm tra email hoặc cấu hình SMTP.',
-      ...(isDevFallback ? { devOtp: otp } : {}),
+      message: 'Mã OTP 6 số đã được gửi tới email của bạn (hiệu lực 10 phút).',
     });
   } catch (err) {
     next(err);

@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { CheckCircle2, XCircle, Clock, RefreshCw, ArrowLeft, ClipboardList } from 'lucide-react';
 import api from '../api';
+import { getPaymentAccessToken, paymentAccessConfig } from '../paymentAccess';
 
 const POLL_INTERVAL_MS = 2500;
 
@@ -16,7 +17,10 @@ export default function PaymentResultView({ txnRef, onBackHome, onViewOrders }) 
       return null;
     }
     try {
-      const { data } = await api.get(`/payments/${encodeURIComponent(txnRef)}/status`);
+      const { data } = await api.get(
+        `/payments/${encodeURIComponent(txnRef)}/status`,
+        paymentAccessConfig(getPaymentAccessToken(txnRef))
+      );
       const payload = data?.data;
       setInfo(payload);
       const st = String(payload?.status || '').toLowerCase();

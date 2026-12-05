@@ -55,6 +55,9 @@ async function main() {
     path.resolve(__dirname, '../../database/migrations/013_consolidate_three_roles.sql'),
     path.resolve(__dirname, '../../database/migrations/014_partner_tour_car_requests.sql'),
     path.resolve(__dirname, '../../database/migrations/015_checkin_checkout_flow.sql'),
+    path.resolve(__dirname, '../../database/migrations/016_guest_payment_access_tokens.sql'),
+    path.resolve(__dirname, '../../database/migrations/017_remove_booking_qr_tokens.sql'),
+    path.resolve(__dirname, '../../database/migrations/018_admin_staff_pricing_audit.sql'),
   ];
 
   for (const filePath of files) {

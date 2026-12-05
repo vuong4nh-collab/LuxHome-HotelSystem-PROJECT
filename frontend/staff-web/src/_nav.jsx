@@ -7,6 +7,7 @@ import {
   Receipt,
   Sparkles,
   UtensilsCrossed,
+  Users,
 } from 'lucide-react';
 
 export const navItems = [
@@ -65,6 +66,18 @@ export const navItems = [
     name: 'Đối Tác & Dịch Vụ',
     id: 'partners-services',
     icon: Briefcase,
+    adminOnly: true,
+  },
+  {
+    type: 'title',
+    name: 'QUẢN TRỊ',
+    adminOnly: true,
+  },
+  {
+    type: 'item',
+    name: 'Nhân viên, giá & nhật ký',
+    id: 'admin',
+    icon: Users,
     adminOnly: true,
   },
 ];

@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 
 const { paymentWebhook, getPaymentStatus, confirmPaymentByStaff } = require('../src/modules/payments/payments.controller');
 const { sequelize, Payment, Order, Booking, Invoice, Notification, AuditLog } = require('../src/models');
+const paymentService = require('../src/modules/payments/payment.service');
 
 const runWebhook = async (body) => {
   const response = {
@@ -190,7 +191,7 @@ test('staff can manually confirm QR payment without a bank reference', async () 
     assert.equal(JSON.parse(payment.notes).bankReference, undefined);
 
     await getPaymentStatus(
-      { params: { paymentId: 'PAY-verified' } },
+      { params: { paymentId: 'PAY-verified' }, user: { id: 7, role: { name: 'Admin' } } },
       { json(payload) { statusResponseBody = payload; } },
       (error) => { throw error; }
     );
@@ -208,18 +209,27 @@ test('staff can manually confirm QR payment without a bank reference', async () 
 });
 
 test('payment status endpoint exposes a staff-confirmed transfer as success', async () => {
-  const originalFindOne = Payment.findOne;
+  const originals = {
+    findOne: Payment.findOne,
+    resolve: paymentService.resolveOrderOrBooking,
+  };
   Payment.findOne = async () => ({
     status: 'Success',
     payment_method: 'QRCode',
     amount: 2400000,
     notes: JSON.stringify({ orderId: 'BK20' }),
   });
+  paymentService.resolveOrderOrBooking = async () => ({
+    resourceType: 'booking',
+    resourceId: 20,
+    customerId: 5,
+    orderCode: 'BK20',
+  });
   let responseBody;
 
   try {
     await getPaymentStatus(
-      { params: { paymentId: 'PAY-confirmed' } },
+      { params: { paymentId: 'PAY-confirmed' }, user: { id: 7, role: { name: 'Admin' } } },
       { json(payload) { responseBody = payload; } },
       (error) => { throw error; }
     );
@@ -227,7 +237,8 @@ test('payment status endpoint exposes a staff-confirmed transfer as success', as
     assert.equal(responseBody.data.status, 'success');
     assert.equal(responseBody.data.orderId, 'BK20');
   } finally {
-    Payment.findOne = originalFindOne;
+    Payment.findOne = originals.findOne;
+    paymentService.resolveOrderOrBooking = originals.resolve;
   }
 });
 

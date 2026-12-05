@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(100) NOT NULL UNIQUE,
     phone VARCHAR(20),
     password_hash VARCHAR(255) NOT NULL,
+    must_change_password BOOLEAN NOT NULL DEFAULT FALSE,
     avatar_url VARCHAR(255),
     is_active BOOLEAN DEFAULT TRUE,
     last_login DATETIME,
@@ -370,15 +371,18 @@ CREATE TABLE IF NOT EXISTS consultation_requests (
 -- ────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS audit_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT,
+    actor_id INT,
+    actor_role VARCHAR(30),
     action VARCHAR(100) NOT NULL,
     entity_type VARCHAR(50),
     entity_id INT,
-    old_values JSON,
-    new_values JSON,
-    ip_address VARCHAR(45),
+    old_value JSON,
+    new_value JSON,
+    ip VARCHAR(45),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
+    INDEX idx_audit_logs_actor_id (actor_id),
+    INDEX idx_audit_logs_action_created (action, created_at),
+    INDEX idx_audit_logs_entity_created (entity_type, entity_id, created_at)
 );
 
 -- ────────────────────────────────────────────────────────────

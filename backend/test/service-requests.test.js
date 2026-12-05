@@ -9,6 +9,7 @@ const { validateServiceRequestInput } = require('../src/modules/service-requests
 const { createServiceRequestHandlers } = require('../src/modules/service-requests/serviceRequests.controller');
 const { authorize } = require('../src/middlewares/auth');
 const authController = require('../src/modules/auth/auth.controller');
+const emailService = require('../src/services/email.service');
 const { User, Role, Customer, AuthRefreshSession, EmailOtp } = require('../src/models');
 const paymentsController = require('../src/modules/payments/payments.controller');
 const paymentService = require('../src/modules/payments/payment.service');
@@ -335,6 +336,7 @@ test('OTP Auth: stores hashed OTP, blocks staff emails, enforces max attempts, a
   const origRoleFindOne = Role.findOne;
   const origCustFindOne = Customer.findOne;
   const origSessionCreate = AuthRefreshSession.create;
+  const origSendOtpEmail = emailService.sendOtpEmail;
 
   const storedOtps = [];
   try {
@@ -368,6 +370,11 @@ test('OTP Auth: stores hashed OTP, blocks staff emails, enforces max attempts, a
       storedOtps.push(rec);
       return rec;
     };
+    let emailedOtp;
+    emailService.sendOtpEmail = async ({ otp }) => {
+      emailedOtp = otp;
+      return { sent: true };
+    };
 
     const reqOtpRes = makeRes();
     await authController.requestEmailOtp(
@@ -376,10 +383,23 @@ test('OTP Auth: stores hashed OTP, blocks staff emails, enforces max attempts, a
       (err) => { throw err; }
     );
     assert.equal(storedOtps.length, 1);
-    const plainDevOtp = reqOtpRes._body.devOtp;
-    assert.match(plainDevOtp, /^\d{6}$/);
-    assert.notEqual(storedOtps[0].otp_hash, plainDevOtp);
-    assert.equal(storedOtps[0].otp_hash, authController.hashOtp('otp@example.com', plainDevOtp));
+    const emailOtp = emailedOtp;
+    assert.equal(reqOtpRes._body.devOtp, undefined);
+    assert.match(emailOtp, /^\d{6}$/);
+    assert.notEqual(storedOtps[0].otp_hash, emailOtp);
+    assert.equal(storedOtps[0].otp_hash, authController.hashOtp('otp@example.com', emailOtp));
+
+    emailService.sendOtpEmail = async () => ({ sent: false });
+    const failedMailRes = makeRes();
+    let mailErr = null;
+    await authController.requestEmailOtp(
+      { body: { email: 'otp@example.com' } },
+      failedMailRes,
+      (err) => { mailErr = err; }
+    );
+    assert.equal(mailErr.statusCode, 503);
+    assert.equal(failedMailRes._body, undefined);
+    assert.ok(storedOtps[1].used_at);
 
     // Wrong OTP increments attempts; valid OTP succeeds once and consumes record
     EmailOtp.findOne = async () => storedOtps[0];
@@ -398,7 +418,7 @@ test('OTP Auth: stores hashed OTP, blocks staff emails, enforces max attempts, a
 
     const verifyRes = makeRes();
     await authController.verifyEmailOtp(
-      { body: { email: 'otp@example.com', otp: plainDevOtp } },
+      { body: { email: 'otp@example.com', otp: emailOtp } },
       verifyRes,
       (err) => { throw err; }
     );
@@ -414,6 +434,7 @@ test('OTP Auth: stores hashed OTP, blocks staff emails, enforces max attempts, a
     Role.findOne = origRoleFindOne;
     Customer.findOne = origCustFindOne;
     AuthRefreshSession.create = origSessionCreate;
+    emailService.sendOtpEmail = origSendOtpEmail;
   }
 });
 

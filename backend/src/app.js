@@ -15,6 +15,19 @@ const { lookupBooking, getArrivals, staffCheckIn } = require('./modules/bookings
 const { startPaymentJobs } = require('./jobs/paymentExpiry.job');
 const { verifySmtpConnection } = require('./services/email.service');
 
+const validateRuntimeConfig = () => {
+  if (process.env.NODE_ENV === 'test') return;
+
+  const jwtSecret = String(process.env.JWT_SECRET || '').trim();
+  const weakSecret = !jwtSecret ||
+    jwtSecret.length < 32 ||
+    /change.?me|change.?in.?production|super.?secret|replace.?with|your.?secret|placeholder/i.test(jwtSecret) ||
+    /^(.)\1+$/.test(jwtSecret);
+  if (weakSecret) {
+    throw new Error('JWT_SECRET must be a non-placeholder secret of at least 32 characters.');
+  }
+};
+
 // ── Route imports ────────────────────────────────────────────
 const authRoutes         = require('./modules/auth/auth.routes');
 const hotelsRoutes       = require('./modules/hotels/hotels.routes');
@@ -34,6 +47,8 @@ const toursRoutes        = require('./modules/tours/tours.routes');
 const carRentalsRoutes   = require('./modules/car-rentals/car-rentals.routes');
 const ordersRoutes       = require('./modules/orders/orders.routes');
 const serviceRequestsRoutes = require('./modules/service-requests/serviceRequests.routes');
+const staffRoutes        = require('./modules/staff/staff.routes');
+const auditRoutes        = require('./modules/audit/audit.routes');
 const ordersController   = require('./modules/orders/orders.controller');
 const toursController    = require('./modules/tours/tours.controller');
 const carRentalsController = require('./modules/car-rentals/car-rentals.controller');
@@ -134,6 +149,8 @@ app.use(`${API}/payments`,    paymentsRoutes);
 app.use(`${API}/tours`,       toursRoutes);
 app.use(`${API}/cars`,        carRentalsRoutes);
 app.use(`${API}/orders`,      ordersRoutes);
+app.use(`${API}/staff`,       staffRoutes);
+app.use(`${API}/audit-logs`,  auditRoutes);
 app.use(`${API}`,             serviceRequestsRoutes);
 app.post(`${API}/checkout`,   ordersController.checkout);
 app.post('/staff/bookings/lookup', authenticate, authorize('Admin','Receptionist'), lookupBooking);
@@ -193,6 +210,7 @@ const getAvailablePort = async (basePort = PORT, maxAttempts = 10) => {
 };
 
 const startServer = async () => {
+  validateRuntimeConfig();
   while (true) {
     try {
       await sequelize.authenticate();
@@ -216,21 +234,21 @@ const startServer = async () => {
     const {
       CheckoutIdempotency,
       AuthRefreshSession,
-      BookingQRToken,
       StayRegistration,
       AuditLog,
       Partner,
       PartnerService,
       ServiceRequest,
       EmailOtp,
+      GuestPaymentToken,
     } = require('./models');
     await Promise.all([
       CheckoutIdempotency.sync(),
       AuthRefreshSession.sync(),
-      BookingQRToken.sync(),
       StayRegistration.sync(),
       AuditLog.sync(),
       EmailOtp.sync(),
+      GuestPaymentToken.sync(),
     ]);
     await Partner.sync();
     await PartnerService.sync();
@@ -292,4 +310,4 @@ if (require.main === module) {
   startServer();
 }
 
-module.exports = { app, io, startServer, getAvailablePort };
+module.exports = { app, io, startServer, getAvailablePort, validateRuntimeConfig };

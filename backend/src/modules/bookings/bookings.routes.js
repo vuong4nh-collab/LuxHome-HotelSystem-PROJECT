@@ -34,7 +34,7 @@ router.use(authenticate);
 
 router.get('/my', ctrl.getMyBookings);  // Must be before /:id
 router.get('/:id/checkin-info', ctrl.getCheckinInfo);
-router.post('/:id/pre-checkin', ctrl.preCheckIn);
+router.post('/:id/pre-checkin', authorize('Admin','Receptionist'), ctrl.preCheckIn);
 router.post('/:id/checkout-request', ctrl.requestCheckOut);
 router.get('/', authorize('Admin','Receptionist'), ctrl.getAllBookings);
 router.get('/:id', ctrl.getBookingById);

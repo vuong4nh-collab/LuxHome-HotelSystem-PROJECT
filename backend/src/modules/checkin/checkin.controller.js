@@ -6,10 +6,10 @@ const {
   Invoice,
   Notification,
   HousekeepingTask,
-  AuditLog,
 } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const emailService = require('../../services/email.service');
+const { writeAuditLog } = require('../../services/auditLog.service');
 
 const checkOut = async (req, res, next) => {
   let transaction;
@@ -100,13 +100,16 @@ const checkOut = async (req, res, next) => {
       due_date: new Date(now.getTime() + 24 * 60 * 60 * 1000),
     }, { transaction });
 
-    await AuditLog.create({
-      actor_id: req.user.id,
+    await writeAuditLog({
+      actorId: req.user.id,
+      actorRole: req.user.role?.name,
       action: 'CHECK_OUT',
-      entity: 'booking',
-      entity_id: booking.id,
-      detail: { room_id: room.id, extra_fee: extraFee, note: extraFeeNote || null },
-    }, { transaction });
+      entityType: 'booking',
+      entityId: booking.id,
+      newValue: { room_id: room.id, extra_fee: extraFee, note: extraFeeNote || null },
+      ip: req.ip,
+      transaction,
+    });
     await Notification.create({
       type: 'CheckOut',
       hotel_branch_id: hotelBranchId,

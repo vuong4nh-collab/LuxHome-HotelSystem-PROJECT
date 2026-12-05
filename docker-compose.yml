@@ -29,6 +29,10 @@ services:
       - ./database/migrations/011_payment_qr_order_support.sql:/docker-entrypoint-initdb.d/12-payment-qr-order-support.sql
       - ./database/migrations/012_payment_provider_fields.sql:/docker-entrypoint-initdb.d/13-payment-provider-fields.sql
       - ./database/migrations/013_consolidate_three_roles.sql:/docker-entrypoint-initdb.d/14-consolidate_three_roles.sql
+      - ./database/migrations/015_checkin_checkout_flow.sql:/docker-entrypoint-initdb.d/15-checkin-checkout-flow.sql
+      - ./database/migrations/016_guest_payment_access_tokens.sql:/docker-entrypoint-initdb.d/16-guest-payment-access-tokens.sql
+      - ./database/migrations/017_remove_booking_qr_tokens.sql:/docker-entrypoint-initdb.d/17-remove-booking-qr-tokens.sql
+      - ./database/migrations/018_admin_staff_pricing_audit.sql:/docker-entrypoint-initdb.d/18-admin-staff-pricing-audit.sql
     networks:
       - hotel_net
     healthcheck:
@@ -57,7 +61,7 @@ services:
       DB_NAME: ${DB_NAME:-hotel_management}
       DB_USER: ${DB_USER:-hotel_user}
       DB_PASSWORD: ${DB_PASSWORD:-hotel123}
-      JWT_SECRET: ${JWT_SECRET:-supersecretjwtkey2024hotelmanagement}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file before starting}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       CLIENT_STAFF_URL: http://localhost:3001
       CLIENT_CUSTOMER_URL: http://localhost:3002

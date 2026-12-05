@@ -1,6 +1,20 @@
 const { Op } = require('sequelize');
 const { Customer, Booking, Room, RoomType, User } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
+const { isStaffUser } = require('../../middlewares/auth');
+
+const assertCustomerReadAccess = async (req, customerId) => {
+  if (isStaffUser(req.user)) return;
+  if (req.user?.role?.name !== 'Customer') throw createError('Forbidden', 403);
+
+  const customer = await Customer.findOne({
+    where: { user_id: req.user.id },
+    attributes: ['id'],
+  });
+  if (!customer || Number(customer.id) !== Number(customerId)) {
+    throw createError('Forbidden', 403);
+  }
+};
 
 // GET /api/customers
 const getAllCustomers = async (req, res, next) => {
@@ -26,6 +40,7 @@ const getAllCustomers = async (req, res, next) => {
 // GET /api/customers/:id
 const getCustomerById = async (req, res, next) => {
   try {
+    await assertCustomerReadAccess(req, req.params.id);
     const customer = await Customer.findByPk(req.params.id);
     if (!customer) throw createError('Customer not found', 404);
     res.json({ success: true, data: customer });
@@ -35,6 +50,7 @@ const getCustomerById = async (req, res, next) => {
 // GET /api/customers/:id/bookings
 const getCustomerBookings = async (req, res, next) => {
   try {
+    await assertCustomerReadAccess(req, req.params.id);
     const bookings = await Booking.findAll({
       where: { customer_id: req.params.id },
       include: [{ model: Room, as: 'room', include: [{ model: RoomType, as: 'roomType' }] }],

@@ -10,7 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { staffCheckIn } = require('../src/modules/bookings/bookings.controller');
-const { sequelize, Booking, Room, Customer, StayRegistration, BookingQRToken } = require('../src/models');
+const { sequelize, Booking, Room, Customer, StayRegistration, AuditLog } = require('../src/models');
 
 // ─── helpers ───────────────────────────────────────────────────────────────
 const makeRes = () => {
@@ -121,10 +121,9 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
     stayCreate: StayRegistration.create,
     stayFindAll: StayRegistration.findAll,
     stayDestroy: StayRegistration.destroy,
-    qrUpdate: BookingQRToken.update,
     invoiceFindOne: require('../src/models').Invoice.findOne,
     invoiceCreate: require('../src/models').Invoice.create,
-    auditCreate: require('../src/models').AuditLog.create,
+    auditCreate: AuditLog.create,
     encryptionKey: process.env.ID_ENC_KEY,
   };
 
@@ -140,6 +139,8 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
   };
   const mockBooking = {
     id: 11,
+    booking_code: 'LH006-1234',
+    short_code: 'LX-ABC234',
     status: 'Confirmed',
     paid_amount: 0,
     room_price_total: 0,
@@ -153,6 +154,7 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
   };
 
   const t = makeTransaction();
+  let auditEntry;
 
   // First call (pre-tx check) uses plain findByPk → Confirmed booking
   // Second call (inside transaction with LOCK) also returns locked copy
@@ -166,10 +168,12 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
   StayRegistration.create = async () => ({ id: 1 });
   StayRegistration.findAll = async () => [];
   StayRegistration.destroy = async () => 0;
-  BookingQRToken.update = async () => [1];
   require('../src/models').Invoice.findOne = async () => null;
   require('../src/models').Invoice.create = async () => ({ id: 1 });
-  require('../src/models').AuditLog.create = async () => ({ id: 1 });
+  AuditLog.create = async (entry) => {
+    auditEntry = entry;
+    return { id: 1 };
+  };
   process.env.ID_ENC_KEY = require('crypto').randomBytes(32).toString('hex');
 
   try {
@@ -193,6 +197,12 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
     assert.equal(res._body.success, true);
     assert.equal(res._body.data.status, 'CheckedIn');
     assert.equal(t.finished, 'commit');
+    assert.equal(auditEntry.actor_id, staffUser.id);
+    assert.equal(auditEntry.action, 'CHECK_IN');
+    assert.equal(auditEntry.entity_id, mockBooking.id);
+    assert.equal(auditEntry.new_value.bookingCode, mockBooking.booking_code);
+    assert.equal(auditEntry.new_value.shortCode, mockBooking.short_code);
+    assert.ok(auditEntry.new_value.checkedInAt instanceof Date);
   } finally {
     Booking.findByPk = originals.bookingFindByPk;
     Room.findByPk = originals.roomFindByPk;
@@ -200,10 +210,9 @@ test('staffCheckIn: succeeds and sets room to Occupied when all conditions met',
     StayRegistration.create = originals.stayCreate;
     StayRegistration.findAll = originals.stayFindAll;
     StayRegistration.destroy = originals.stayDestroy;
-    BookingQRToken.update = originals.qrUpdate;
     require('../src/models').Invoice.findOne = originals.invoiceFindOne;
     require('../src/models').Invoice.create = originals.invoiceCreate;
-    require('../src/models').AuditLog.create = originals.auditCreate;
+    AuditLog.create = originals.auditCreate;
     if (originals.encryptionKey === undefined) delete process.env.ID_ENC_KEY;
     else process.env.ID_ENC_KEY = originals.encryptionKey;
   }

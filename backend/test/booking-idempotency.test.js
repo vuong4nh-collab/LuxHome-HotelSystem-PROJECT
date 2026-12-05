@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sequelize, CheckoutIdempotency } = require('../src/models');
+const { sequelize, CheckoutIdempotency, GuestPaymentToken } = require('../src/models');
 const { createBooking } = require('../src/modules/bookings/bookings.controller');
 const { createError, errorHandler } = require('../src/middlewares/errorHandler');
 
@@ -8,6 +8,9 @@ const makeTransaction = () => ({
   finished: false,
   async rollback() {
     this.finished = 'rollback';
+  },
+  async commit() {
+    this.finished = 'commit';
   },
 });
 
@@ -27,6 +30,7 @@ test('createBooking returns the cached booking for a repeated idempotency key', 
   const originals = {
     transaction: sequelize.transaction,
     findOrCreate: CheckoutIdempotency.findOrCreate,
+    tokenCreate: GuestPaymentToken.create,
   };
   const transaction = makeTransaction();
   const cachedResponse = {
@@ -42,6 +46,7 @@ test('createBooking returns the cached booking for a repeated idempotency key', 
       .digest('hex'),
     response_json: cachedResponse,
   }, false];
+  GuestPaymentToken.create = async () => ({ id: 1 });
 
   try {
     const response = makeResponse();
@@ -53,12 +58,14 @@ test('createBooking returns the cached booking for a repeated idempotency key', 
     );
 
     assert.equal(forwardedError, undefined);
-    assert.equal(transaction.finished, 'rollback');
+    assert.equal(transaction.finished, 'commit');
     assert.equal(response.statusCode, 201);
-    assert.deepEqual(response.body, cachedResponse);
+    assert.equal(response.body.bookingCode, cachedResponse.bookingCode);
+    assert.equal(response.body.paymentAccessToken.length > 0, true);
   } finally {
     sequelize.transaction = originals.transaction;
     CheckoutIdempotency.findOrCreate = originals.findOrCreate;
+    GuestPaymentToken.create = originals.tokenCreate;
   }
 });
 

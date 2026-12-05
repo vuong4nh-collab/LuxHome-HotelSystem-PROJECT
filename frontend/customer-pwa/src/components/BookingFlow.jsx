@@ -20,6 +20,7 @@ import {
 import api from "../api";
 import AccessibleDialog from "./AccessibleDialog.jsx";
 import { PAYMENT_QR_IMAGE_URL } from "../paymentQr";
+import { paymentAccessConfig, storePaymentAccessToken } from "../paymentAccess";
 
 /* ─────────────────────────────────────────────────────────────
    Config theo payment-flow-config.json
@@ -51,7 +52,7 @@ const isRoomAvailable = async ({ room, bookingForm }) => {
    Sub-component: QR Bank Payment
    Luồng: createQr → hiển thị QR + đếm ngược → polling status
 ───────────────────────────────────────────────────────────── */
-function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
+function QrPaymentPanel({ orderId, amount, paymentAccessToken, onSuccess, onFailed }) {
   const [qrState, setQrState] = useState("loading"); // loading | ready | expired | success | failed
   const [qrImageUrl, setQrImageUrl] = useState("");
   const [transferContent, setTransferContent] = useState("");
@@ -72,9 +73,14 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
     setPaymentId("");
 
     try {
-      const { data } = await api.post("/payments/qr", { orderId, amount });
+      const { data } = await api.post(
+        "/payments/qr",
+        { orderId, amount },
+        paymentAccessConfig(paymentAccessToken)
+      );
       const payload = data.data || {};
       setPaymentId(payload.paymentId || "");
+      storePaymentAccessToken(payload.paymentId, paymentAccessToken);
       setQrImageUrl(payload.qrImageUrl || PAYMENT_QR_IMAGE_URL);
       setTransferContent(payload.transferContent || orderId);
       if (payload.bankName || payload.bankAccount) {
@@ -92,7 +98,7 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
       setTrackingUnavailable(true);
       setQrState("ready");
     }
-  }, [orderId, amount]);
+  }, [orderId, amount, paymentAccessToken]);
 
   // Polling status theo spec: pollIntervalMs = 2500
   useEffect(() => {
@@ -101,7 +107,10 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
     let cancelled = false;
     const checkPaymentStatus = async () => {
       try {
-        const { data } = await api.get(`/payments/${paymentId}/status`);
+        const { data } = await api.get(
+          `/payments/${paymentId}/status`,
+          paymentAccessConfig(paymentAccessToken)
+        );
         const status = String(data.data.status).toLowerCase();
         setStatusCheckMessage("");
         if (status === "success") {
@@ -128,7 +137,7 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
       cancelled = true;
       stopAll();
     };
-  }, [qrState, paymentId, stopAll, onSuccess, onFailed]);
+  }, [qrState, paymentId, paymentAccessToken, stopAll, onSuccess, onFailed]);
 
   useEffect(() => {
     createQr();
@@ -223,7 +232,7 @@ function QrPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
    Sub-component: Wallet Payment (MoMo / ZaloPay)
    Luồng: chọn ví → createWalletPayment → deeplink → visibilitychange
 ───────────────────────────────────────────────────────────── */
-function WalletPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
+function WalletPaymentPanel({ orderId, amount, paymentAccessToken, onSuccess, onFailed }) {
   const [walletState, setWalletState] = useState("choose"); // choose | redirecting | app_not_installed | returned | success | failed
   const [selectedWallet, setSelectedWallet] = useState(null);
   const [webFallbackUrl, setWebFallbackUrl] = useState("");
@@ -250,7 +259,10 @@ function WalletPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
         setWalletState("returned");
         // Poll để biết kết quả
         try {
-          const { data } = await api.get(`/payments/${pId}/status`);
+          const { data } = await api.get(
+            `/payments/${pId}/status`,
+            paymentAccessConfig(paymentAccessToken)
+          );
           const st = data.data.status;
           if (st === "success") { setWalletState("success"); setTimeout(() => onSuccess(pId), 600); }
           else setWalletState("failed");
@@ -258,14 +270,20 @@ function WalletPaymentPanel({ orderId, amount, onSuccess, onFailed }) {
       }
     };
     document.addEventListener("visibilitychange", visListenerRef.current);
-  }, [onSuccess]);
+  }, [onSuccess, paymentAccessToken]);
 
   const handleWalletPay = async (wallet) => {
     setSelectedWallet(wallet);
     setWalletState("redirecting");
     try {
-      const { data } = await api.post("/payments/wallet", { orderId, amount, wallet });
+      const { data } = await api.post(
+        "/payments/wallet",
+        { orderId, amount, wallet },
+        paymentAccessConfig(paymentAccessToken)
+      );
       const { payUrl, webFallbackUrl: fbUrl } = data.data;
+      storePaymentAccessToken(data.data.paymentId, paymentAccessToken);
+      setupVisibilityDetection(data.data.paymentId);
       const targetUrl = payUrl || fbUrl;
       setWebFallbackUrl(targetUrl);
       window.location.href = targetUrl;
@@ -387,6 +405,7 @@ export default function BookingFlow({
   const [resendingEmail, setResendingEmail] = useState(false);
   const [resendEmailError, setResendEmailError] = useState("");
   const [orderId, setOrderId] = useState("");
+  const [paymentAccessToken, setPaymentAccessToken] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [availability, setAvailability] = useState("checking");
@@ -487,6 +506,7 @@ export default function BookingFlow({
         throw new Error("Không nhận được mã đặt phòng. Vui lòng thử lại.");
       }
       const bookingCode = result?.bookingCode || result?.booking?.booking_code || `BK${createdBookingId}`;
+      setPaymentAccessToken(result?.paymentAccessToken || "");
       setBookingRef(bookingCode);
       setServerBookingCode(bookingCode);
       setFallbackBookingRef(fallbackBookingReference.current);
@@ -814,6 +834,7 @@ export default function BookingFlow({
                   <QrPaymentPanel
                     orderId={orderId || bookingRef}
                     amount={totalPrice}
+                    paymentAccessToken={paymentAccessToken}
                     onSuccess={handlePaymentSuccess}
                     onFailed={() => { setError("Giao dịch thất bại. Vui lòng thử lại."); setPayStep("choose"); }}
                   />
@@ -829,6 +850,7 @@ export default function BookingFlow({
                   <WalletPaymentPanel
                     orderId={orderId || bookingRef}
                     amount={totalPrice}
+                    paymentAccessToken={paymentAccessToken}
                     onSuccess={handlePaymentSuccess}
                     onFailed={() => { setError("Giao dịch thất bại. Vui lòng thử lại."); setPayStep("choose"); }}
                   />

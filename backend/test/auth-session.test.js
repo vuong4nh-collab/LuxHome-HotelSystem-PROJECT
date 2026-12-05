@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 
 const authController = require('../src/modules/auth/auth.controller');
+const { authenticate } = require('../src/middlewares/auth');
 const { AuthRefreshSession, User } = require('../src/models');
 
 test('refresh rotates a database-backed refresh token and issues HttpOnly cookies', async () => {
@@ -89,5 +90,52 @@ test('logout revokes the refresh token and clears both auth cookies', async () =
     assert.deepEqual(clearedCookies.map((cookie) => cookie.name), ['luxhome_access', 'luxhome_refresh']);
   } finally {
     AuthRefreshSession.update = originalUpdate;
+  }
+});
+
+test('must-change-password sessions can only access profile and change-password endpoints', async () => {
+  const originals = {
+    secret: process.env.JWT_SECRET,
+    sessionFindByPk: AuthRefreshSession.findByPk,
+    userFindByPk: User.findByPk,
+  };
+  process.env.JWT_SECRET = 'test-jwt-secret';
+  AuthRefreshSession.findByPk = async () => ({
+    revoked_at: null,
+    expires_at: new Date(Date.now() + 60_000),
+  });
+  User.findByPk = async () => ({
+    id: 12,
+    is_active: true,
+    must_change_password: true,
+    role: { name: 'Admin' },
+  });
+  const token = jwt.sign({ id: 12, sid: 'session-id' }, process.env.JWT_SECRET, { expiresIn: '10m' });
+
+  const invoke = async (method, originalUrl) => {
+    const res = {
+      status(status) { this.statusCode = status; return this; },
+      json(body) { this.body = body; },
+    };
+    let passed = false;
+    await authenticate(
+      { headers: { authorization: `Bearer ${token}` }, method, originalUrl },
+      res,
+      () => { passed = true; }
+    );
+    return { res, passed };
+  };
+
+  try {
+    const blocked = await invoke('GET', '/api/staff');
+    assert.equal(blocked.res.statusCode, 403);
+    assert.equal(blocked.res.body.code, 'PASSWORD_CHANGE_REQUIRED');
+    assert.equal((await invoke('GET', '/api/auth/me')).passed, true);
+    assert.equal((await invoke('PUT', '/api/auth/change-password')).passed, true);
+  } finally {
+    if (originals.secret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originals.secret;
+    AuthRefreshSession.findByPk = originals.sessionFindByPk;
+    User.findByPk = originals.userFindByPk;
   }
 });

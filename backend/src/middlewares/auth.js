@@ -24,6 +24,12 @@ const isTokenSessionActive = async (decoded) => {
   return Boolean(session && !session.revoked_at && new Date(session.expires_at).getTime() > Date.now());
 };
 
+const isPasswordChangeAllowed = (req) => {
+  const path = String(req.originalUrl || req.url || '').split('?')[0];
+  return (req.method === 'GET' && /(?:^|\/)auth\/me$/.test(path)) ||
+    (req.method === 'PUT' && /(?:^|\/)auth\/change-password$/.test(path));
+};
+
 /**
  * Middleware: Verify JWT token
  */
@@ -46,6 +52,13 @@ const authenticate = async (req, res, next) => {
 
     if (!user || !user.is_active) {
       return res.status(401).json({ success: false, message: 'User not found or deactivated' });
+    }
+    if (user.must_change_password && !isPasswordChangeAllowed(req)) {
+      return res.status(403).json({
+        success: false,
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        message: 'Bạn cần đổi mật khẩu tạm trước khi tiếp tục.',
+      });
     }
 
     req.user = user;

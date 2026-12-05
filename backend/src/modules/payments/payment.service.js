@@ -1,3 +1,4 @@
+const { Op } = require('sequelize');
 const {
   sequelize,
   Payment,
@@ -9,10 +10,11 @@ const {
   TourSchedule,
   Room,
   Notification,
-  AuditLog,
 } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const emailService = require('../../services/email.service');
+const { assertGuestPaymentAccess } = require('../../services/guestPaymentAccess.service');
+const { writeAuditLog } = require('../../services/auditLog.service');
 
 const isValidOrderIdentifier = (value) => {
   if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0;
@@ -60,6 +62,8 @@ const resolveOrderOrBooking = async (orderId) => {
       amount: Number(order.final_amount),
       invoiceId: null,
       branchId: booking?.hotel_branch_id || null,
+      resourceType: 'order',
+      resourceId: order.id,
     };
   }
 
@@ -77,6 +81,8 @@ const resolveOrderOrBooking = async (orderId) => {
     amount: Number(booking.room_price_total),
     invoiceId: invoice?.id || null,
     branchId: booking.hotel_branch_id,
+    resourceType: 'booking',
+    resourceId: booking.id,
   };
 };
 
@@ -199,7 +205,15 @@ const applySuccessfulPayment = async (payment, orderId, amount, transaction) => 
  * Idempotent transition PENDING -> Success.
  * Returns updated payment if transitioned, or null if missing / already processed.
  */
-const markPaid = async (txnRef, { providerTxnId, raw, confirmedBy, bankReference, note } = {}) => {
+const markPaid = async (txnRef, {
+  providerTxnId,
+  raw,
+  confirmedBy,
+  confirmedByRole,
+  ip,
+  bankReference,
+  note,
+} = {}) => {
   const transaction = await sequelize.transaction();
   try {
     const payment = await Payment.findOne({
@@ -236,20 +250,25 @@ const markPaid = async (txnRef, { providerTxnId, raw, confirmedBy, bankReference
     }, { transaction });
 
     if (confirmedBy) {
-      await AuditLog.create({
-        actor_id: confirmedBy,
+      await writeAuditLog({
+        actorId: confirmedBy,
+        actorRole: confirmedByRole,
         action: 'CONFIRM_PAYMENT',
-        entity: 'payment',
-        entity_id: payment.id,
-        detail: {
+        entityType: 'payment',
+        entityId: payment.id,
+        oldValue: { status: 'Pending' },
+        newValue: {
           orderId: orderIdentifier,
           txnRef,
+          status: 'Success',
           amount: Number(payment.amount),
           confirmationMethod: bankReference ? 'staff_with_bank_reference' : 'staff_manual',
           ...(bankReference ? { bankReference } : {}),
           ...(note ? { note } : {}),
         },
-      }, { transaction });
+        ip,
+        transaction,
+      });
     }
 
     await transaction.commit();
@@ -300,6 +319,75 @@ const markFailed = async (txnRef, raw) => {
   }
 };
 
+const updateRoomAfterBookingCancellation = async (roomId, cancelledBookingId, transaction) => {
+  const room = await Room.findByPk(roomId, {
+    lock: transaction.LOCK.UPDATE,
+    transaction,
+  });
+  if (room?.status === 'Reserved') {
+    const checkedInBooking = await Booking.findOne({
+      where: {
+        room_id: roomId,
+        id: { [Op.ne]: cancelledBookingId },
+        status: 'CheckedIn',
+      },
+      transaction,
+    });
+    const otherReservation = checkedInBooking || await Booking.findOne({
+      where: {
+        room_id: roomId,
+        id: { [Op.ne]: cancelledBookingId },
+        status: ['Pending', 'Confirmed', 'PreCheckedIn'],
+      },
+      transaction,
+    });
+    await room.update({
+      status: checkedInBooking ? 'Occupied' : otherReservation ? 'Reserved' : 'Available',
+    }, { transaction });
+  }
+};
+
+const expireDirectBookingPayment = async (payment, transaction) => {
+  const metadata = parsePaymentMetadata(payment.notes);
+  const invoice = payment.invoice_id
+    ? await Invoice.findByPk(payment.invoice_id, {
+      lock: transaction.LOCK.UPDATE,
+      transaction,
+    })
+    : null;
+  const bookingId = invoice?.booking_id ||
+    String(metadata.orderId || '').match(/^(?:BK)?(\d+)$/)?.[1];
+  if (!bookingId) return;
+
+  const booking = await Booking.findByPk(Number(bookingId), {
+    lock: transaction.LOCK.UPDATE,
+    transaction,
+  });
+  if (!booking || !['Pending', 'Confirmed'].includes(booking.status) ||
+      Number(booking.paid_amount || 0) > 0) return;
+
+  const otherPayment = await Payment.findOne({
+    where: {
+      ...(payment.invoice_id
+        ? { invoice_id: payment.invoice_id }
+        : { invoice_id: null, order_id: null }),
+      id: { [Op.ne]: payment.id },
+      status: ['Pending', 'Success'],
+    },
+    transaction,
+  });
+  if (otherPayment) return;
+
+  await booking.update({
+    status: 'Cancelled',
+    cancellation_reason: 'Hết hạn thanh toán',
+  }, { transaction });
+  if (invoice && invoice.status !== 'Paid') {
+    await invoice.update({ status: 'Cancelled' }, { transaction });
+  }
+  await updateRoomAfterBookingCancellation(booking.room_id, booking.id, transaction);
+};
+
 const expirePaymentAndReleaseOrder = async (paymentId) => {
   const transaction = await sequelize.transaction();
   try {
@@ -328,7 +416,7 @@ const expirePaymentAndReleaseOrder = async (paymentId) => {
       const anotherActiveOrPaid = await Payment.findOne({
         where: {
           order_id: payment.order_id,
-          id: { [require('sequelize').Op.ne]: payment.id },
+          id: { [Op.ne]: payment.id },
           status: ['Pending', 'Success'],
         },
         transaction,
@@ -338,10 +426,7 @@ const expirePaymentAndReleaseOrder = async (paymentId) => {
         for (const bk of order.hotelBookings || []) {
           if (['Pending', 'Confirmed'].includes(bk.status)) {
             await bk.update({ status: 'Cancelled', cancellation_reason: 'Hết hạn thanh toán' }, { transaction });
-            const room = await Room.findByPk(bk.room_id, { transaction });
-            if (room && room.status === 'Reserved') {
-              await room.update({ status: 'Available' }, { transaction });
-            }
+            await updateRoomAfterBookingCancellation(bk.room_id, bk.id, transaction);
           }
         }
         for (const tb of order.tourBookings || []) {
@@ -366,6 +451,8 @@ const expirePaymentAndReleaseOrder = async (paymentId) => {
         }
         await order.update({ order_status: 'CANCELLED', payment_status: 'FAILED' }, { transaction });
       }
+    } else {
+      await expireDirectBookingPayment(payment, transaction);
     }
 
     await transaction.commit();
@@ -389,4 +476,5 @@ module.exports = {
   markPaid,
   markFailed,
   expirePaymentAndReleaseOrder,
+  assertGuestPaymentAccess,
 };
