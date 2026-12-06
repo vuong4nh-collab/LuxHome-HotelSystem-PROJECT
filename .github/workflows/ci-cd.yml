@@ -108,6 +108,9 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build Docker Images (Validation)
+        env:
+          JWT_SECRET: ci-validation-placeholder-not-for-runtime
         run: |
+          cp backend/.env.example backend/.env
           docker compose build
           echo "All Docker images compiled and verified successfully!"
