@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Home, ClipboardList, KeyRound, UserRound, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw, Hotel, Map, CarFront, Sparkles, ShieldCheck, Headphones, BadgePercent } from 'lucide-react';
+import { Home, ClipboardList, KeyRound, UserRound, LogOut, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw, Hotel, Map, CarFront, Sparkles, ShieldCheck, Headphones, BadgePercent, Mail, Phone, Clock } from 'lucide-react';
 import api from './api';
 import ConciergeChat from './components/ConciergeChat.jsx';
 import BookingFlow from './components/BookingFlow.jsx';
@@ -26,16 +26,6 @@ const formatDateInput = (value) => {
   return Number.isNaN(date.getTime())
     ? String(value)
     : date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
-};
-
-const handlePopularDestination = (destination) => {
-  selectDestination({
-    label: destination.name,
-    city: destination.name,
-    citySlug: destination.slug,
-  });
-  setActiveTab('hotel');
-  window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
 const FALLBACK_DESTINATIONS = [
@@ -105,7 +95,7 @@ const normalizePlace = (value) => String(value || '')
 
 function AuthRequiredScreen({ title, description, onLoginRequest }) {
   return (
-    <main className="auth-required-screen">
+    <section className="auth-required-screen">
       <span className="auth-required-icon" aria-hidden="true">
         <KeyRound size={28} strokeWidth={1.75} />
       </span>
@@ -114,7 +104,84 @@ function AuthRequiredScreen({ title, description, onLoginRequest }) {
       <button type="button" className="auth-submit" onClick={onLoginRequest}>
         Đăng nhập để tiếp tục
       </button>
-    </main>
+    </section>
+  );
+}
+
+function DestinationOptions({
+  filteredDestinationGroups,
+  matchingHotels,
+  normalizedDestinationSearch,
+  onSelectDestination,
+  desktop = false,
+}) {
+  return (
+    <div className={`destination-picker-list${desktop ? ' desktop-destination-list' : ''}`}>
+      <p className="destination-picker-kicker">
+        {normalizedDestinationSearch ? 'ĐỊA ĐIỂM VÀ KHU VỰC' : 'ĐỊA ĐIỂM NỔI TIẾNG'}
+      </p>
+      <div className="destination-groups-grid">
+        {filteredDestinationGroups.map((destination) => (
+          <section className="destination-picker-group" key={destination.id}>
+            <button
+              type="button"
+              className="destination-city-option"
+              data-destination-option
+              onClick={() => onSelectDestination({
+                label: destination.name,
+                city: destination.name,
+                citySlug: destination.slug,
+              })}
+            >
+              <MapPin size={17} aria-hidden="true" />
+              <span>{destination.name}</span>
+            </button>
+            {destination.locations.length > 0 && (
+              <div className="destination-area-options">
+                {destination.locations.map((area) => (
+                  <button
+                    type="button"
+                    key={area.id}
+                    data-destination-option
+                    onClick={() => onSelectDestination({
+                      label: `${area.name}, ${destination.name}`,
+                      city: destination.name,
+                      citySlug: destination.slug,
+                      locationSlug: area.slug,
+                    })}
+                  >
+                    {area.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        ))}
+      </div>
+
+      {matchingHotels.length > 0 && (
+        <section className="destination-hotel-suggestions">
+          <p className="destination-picker-kicker">KHÁCH SẠN PHÙ HỢP</p>
+          {matchingHotels.map((hotel) => (
+            <button
+              type="button"
+              className="destination-hotel-option"
+              key={hotel.id}
+              data-destination-option
+              onClick={() => onSelectDestination({ label: hotel.name, city: hotel.city, hotelId: hotel.id })}
+            >
+              <span className="destination-hotel-icon">⌂</span>
+              <span><strong>{hotel.name}</strong><small>{hotel.city}{hotel.address ? ` · ${hotel.address}` : ''}</small></span>
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
+          ))}
+        </section>
+      )}
+
+      {normalizedDestinationSearch && filteredDestinationGroups.length === 0 && matchingHotels.length === 0 && (
+        <p className="destination-no-results">Không tìm thấy, thử điểm đến khác.</p>
+      )}
+    </div>
   );
 }
 
@@ -145,6 +212,7 @@ const mapAvailableRoom = (room) => {
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   const [authMode, setAuthMode] = useState('login');
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authForm, setAuthForm] = useState({
@@ -184,6 +252,7 @@ export default function App() {
   const [selectedHotelId, setSelectedHotelId] = useState('');
   const [destinationPickerOpen, setDestinationPickerOpen] = useState(false);
   const [destinationSearch, setDestinationSearch] = useState('');
+  const destinationPickerRef = useRef(null);
   const [destinationGroups, setDestinationGroups] = useState(FALLBACK_DESTINATIONS);
   const [hotelDirectory, setHotelDirectory] = useState([]);
   const [hotelResults, setHotelResults] = useState([]);
@@ -219,6 +288,34 @@ export default function App() {
 
   const formatCurrency = (value) =>
     Number(value || 0).toLocaleString('vi-VN', { maximumFractionDigits: 0 }) + ' đ';
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(min-width: 1024px)');
+    const updateDesktop = (event) => setIsDesktop(event.matches);
+    mediaQuery.addEventListener('change', updateDesktop);
+    return () => mediaQuery.removeEventListener('change', updateDesktop);
+  }, []);
+
+  useEffect(() => {
+    if (!isDesktop || !destinationPickerOpen) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (!destinationPickerRef.current?.contains(event.target)) {
+        setDestinationPickerOpen(false);
+      }
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') {
+        setDestinationPickerOpen(false);
+        destinationPickerRef.current?.querySelector('.desktop-destination-input')?.focus();
+      }
+    };
+    document.addEventListener('mousedown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [destinationPickerOpen, isDesktop]);
 
   const refreshBranchOptions = async () => {
     try {
@@ -367,7 +464,13 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (activeTab === 'hotel') {
+    if (isDesktop && activeTab === 'hotel') {
+      setActiveTab('explore');
+    }
+  }, [isDesktop, activeTab]);
+
+  useEffect(() => {
+    if (activeTab === 'hotel' || (isDesktop && activeTab === 'explore')) {
       refreshBranchOptions();
       api.get('/hotels/cities')
         .then(({ data }) => {
@@ -760,7 +863,31 @@ export default function App() {
     { id: 'services', label: 'Dịch vụ khác', icon: Sparkles },
   ];
 
+  const visibleCategoryGridItems = isDesktop
+    ? categoryGridItems.filter((item) => item.id !== 'hotel')
+    : categoryGridItems;
+
+  const handlePopularDestination = (destination) => {
+    selectDestination({
+      label: destination.name,
+      city: destination.name,
+      citySlug: destination.slug,
+    });
+    setActiveTab(isDesktop ? 'hotel-results' : 'hotel');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const scrollToRooms = () => {
+    if (isDesktop) {
+      if (activeTab !== 'explore') {
+        setActiveTab('explore');
+      }
+      window.setTimeout(() => {
+        document.querySelector('.home-search-section')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        destinationPickerRef.current?.querySelector('.desktop-destination-input')?.focus();
+      }, 0);
+      return;
+    }
     if (activeTab !== 'hotel') {
       setActiveTab('hotel');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -821,6 +948,36 @@ export default function App() {
     setSelectedBranchId(matchedBranch ? String(matchedBranch.id) : '');
     setDestinationSearch('');
     setDestinationPickerOpen(false);
+  };
+
+  const handleDestinationPick = (destination) => {
+    selectDestination(destination);
+    if (isDesktop) {
+      window.setTimeout(() => {
+        const checkInId = activeTab === 'explore' ? 'home-checkin-date' : 'booking-checkin-date';
+        document.getElementById(checkInId)?.focus();
+      }, 0);
+    }
+  };
+
+  const handleDestinationKeyDown = (event) => {
+    if (event.key === 'Enter' && event.target.classList.contains('desktop-destination-input') && destinationPickerOpen) {
+      const firstOption = destinationPickerRef.current?.querySelector('[data-destination-option]');
+      if (firstOption) {
+        event.preventDefault();
+        firstOption.click();
+      }
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const options = Array.from(destinationPickerRef.current?.querySelectorAll('[data-destination-option]') || []);
+    if (!options.length) return;
+    event.preventDefault();
+    const currentIndex = options.indexOf(document.activeElement);
+    const nextIndex = currentIndex < 0
+      ? (event.key === 'ArrowDown' ? 0 : options.length - 1)
+      : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+    options[nextIndex].focus();
   };
 
   const normalizedDestinationSearch = normalizePlace(destinationSearch);
@@ -1017,6 +1174,42 @@ export default function App() {
 
   return (
     <div className={`pwa-container ${isHotelFlow ? 'hotel-flow-active' : ''}`}>
+      <header className="desktop-header">
+        <div className="desktop-header-inner">
+          <button type="button" className="desktop-brand" onClick={() => selectNavTab('home')} aria-label="Về trang chủ LuxHome">
+            <img src="/icons/icon-192.png" alt="" />
+            <strong>LuxHome</strong>
+          </button>
+          <nav className="desktop-nav" aria-label="Điều hướng desktop">
+            <button type="button" className={activeNavTab === 'home' ? 'active' : ''} onClick={() => selectNavTab('home')}>Trang chủ</button>
+            <button type="button" onClick={() => setActiveTab('tour')}>Tour</button>
+            <button type="button" onClick={() => setActiveTab('car')}>Thuê xe</button>
+            <button type="button" className={activeNavTab === 'orders' ? 'active' : ''} onClick={() => selectNavTab('orders')}>Đơn hàng</button>
+          </nav>
+          <div className="desktop-header-actions">
+            {tripItems.length > 0 && (
+              <button type="button" className="desktop-cart-button" onClick={() => setTripCartOpen(true)} aria-label={`Mở chuyến đi, ${tripItems.length} dịch vụ`}>
+                <ShoppingBag size={18} /> <span>{tripItems.length}</span>
+              </button>
+            )}
+            {user ? (
+              <>
+                <button type="button" className="desktop-user-button" onClick={() => selectNavTab('account')}>
+                  <UserRound size={18} />
+                  <span>{user.full_name || 'Tài khoản'}</span>
+                </button>
+                <button type="button" className="desktop-logout-button" onClick={handleLogout} aria-label="Đăng xuất">
+                  <LogOut size={16} aria-hidden="true" />
+                  <span>Đăng xuất</span>
+                </button>
+              </>
+            ) : (
+              <button type="button" className="desktop-login-button" onClick={requestLogin}>Đăng nhập</button>
+            )}
+          </div>
+        </div>
+      </header>
+
       {isOffline && (
         <div className="pwa-network-notice" role="status" aria-live="polite">
           Bạn đang ngoại tuyến. Các thao tác cần máy chủ sẽ không hoạt động cho đến khi có mạng.
@@ -1053,23 +1246,19 @@ export default function App() {
       {/* TAB 1: EXPLORE / SEARCH ROOMS */}
       {activeTab === 'explore' && (
         <main className="explore-main">
-          <div className="quick-category-wrap">
-            <div className="quick-categories">
-              {categoryGridItems.map(({ id, label, icon: Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  className="quick-category"
-                  onClick={() => handleCategoryClick(id)}
-                >
-                  <span className="quick-category-icon" aria-hidden="true">
-                    <Icon size={23} strokeWidth={1.75} />
-                  </span>
-                  <span className="quick-category-label">{label}</span>
-                </button>
-              ))}
+          <section className="desktop-home-hero" aria-label="Chào mừng đến LuxHome">
+            <img
+              className="desktop-home-hero-image"
+              src={`${import.meta.env.BASE_URL}images/hero-travel.jpg`}
+              alt=""
+              aria-hidden="true"
+            />
+            <div className="desktop-home-hero-content">
+              <span>Trải nghiệm lưu trú trọn vẹn</span>
+              <h1>Tìm nơi lưu trú hoàn hảo cho kỳ nghỉ của bạn</h1>
+              <p>Khách sạn, tour và dịch vụ thuận tiện trong một hành trình.</p>
             </div>
-          </div>
+          </section>
 
           {homeNotice && <div className="home-notice" role="status">{homeNotice}</div>}
 
@@ -1102,18 +1291,60 @@ export default function App() {
               </div>
             </div>
             <form className="hotel-search-panel home-search-panel" onSubmit={handleHotelSearch}>
-              <button type="button" className="home-destination-field" onClick={openDestinationPicker}>
-                <MapPin size={17} aria-hidden="true" />
-                <span>
-                  <small>Điểm đến</small>
-                  <strong>{hotelDestination || 'Bạn muốn đi đâu?'}</strong>
-                </span>
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
+              <div
+                className="destination-field-anchor"
+                ref={destinationPickerRef}
+                onKeyDown={handleDestinationKeyDown}
+              >
+                {isDesktop ? (
+                  <label className="home-destination-field home-destination-input-field">
+                    <MapPin size={17} aria-hidden="true" />
+                    <span>
+                      <small>Điểm đến</small>
+                      <input
+                        className="desktop-destination-input"
+                        type="text"
+                        value={destinationPickerOpen ? destinationSearch : hotelDestination}
+                        placeholder="Bạn muốn đi đâu?"
+                        autoComplete="off"
+                        aria-label="Điểm đến"
+                        aria-expanded={destinationPickerOpen}
+                        aria-controls="desktop-destination-popover"
+                        onFocus={() => setDestinationPickerOpen(true)}
+                        onChange={(event) => {
+                          setDestinationSearch(event.target.value);
+                          setDestinationPickerOpen(true);
+                        }}
+                      />
+                    </span>
+                  </label>
+                ) : (
+                  <button type="button" className="home-destination-field" onClick={openDestinationPicker}>
+                    <MapPin size={17} aria-hidden="true" />
+                    <span>
+                      <small>Điểm đến</small>
+                      <strong>{hotelDestination || 'Bạn muốn đi đâu?'}</strong>
+                    </span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                )}
+                {isDesktop && destinationPickerOpen && (
+                  <div className="desktop-destination-popover" id="desktop-destination-popover">
+                    <DestinationOptions
+                      filteredDestinationGroups={filteredDestinationGroups}
+                      matchingHotels={matchingHotels}
+                      normalizedDestinationSearch={normalizedDestinationSearch}
+                      onSelectDestination={handleDestinationPick}
+                      desktop
+                    />
+                  </div>
+                )}
+              </div>
               <div className="home-search-date-row">
                 <label className="search-control">
                   <span><CalendarDays size={14} aria-hidden="true" /> Nhận phòng</span>
                   <input
+                    id="home-checkin-date"
                     type="date"
                     value={bookingForm.checkIn}
                     min={getDateInputValue()}
@@ -1160,6 +1391,24 @@ export default function App() {
               <button type="submit" className="home-search-submit"><Search size={17} aria-hidden="true" /> Tìm phòng</button>
             </form>
           </section>
+
+          <div className="quick-category-wrap">
+            <div className="quick-categories quick-services">
+              {visibleCategoryGridItems.map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="quick-category item"
+                  onClick={() => handleCategoryClick(id)}
+                >
+                  <span className="quick-category-icon" aria-hidden="true">
+                    <Icon size={23} strokeWidth={1.75} />
+                  </span>
+                  <span className="quick-category-label">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
 
           <section className="explore-section destination-section" aria-labelledby="popular-destinations-title">
             <div className="explore-section-heading">
@@ -1299,7 +1548,7 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'hotel' && (
+      {!isDesktop && activeTab === 'hotel' && (
         <main className="hotel-search-screen">
           <form className="hotel-search-form" onSubmit={handleHotelSearch}>
             <header className="hotel-search-header">
@@ -1310,12 +1559,50 @@ export default function App() {
               <span className="hotel-search-header-spacer" aria-hidden="true" />
             </header>
 
-            <button type="button" className="hotel-location-field" onClick={openDestinationPicker} aria-label="Chọn địa điểm">
-              <span className={hotelDestination ? 'has-destination' : ''}>
-                {hotelDestination || 'Tìm địa điểm hoặc khách sạn'}
-              </span>
-              <Search size={20} aria-hidden="true" />
-            </button>
+            <div
+              className="destination-field-anchor hotel-destination-anchor"
+              ref={destinationPickerRef}
+              onKeyDown={handleDestinationKeyDown}
+            >
+              {isDesktop ? (
+                <label className="hotel-location-field hotel-location-input-field">
+                  <MapPin size={20} aria-hidden="true" />
+                  <input
+                    className="desktop-destination-input"
+                    type="text"
+                    value={destinationPickerOpen ? destinationSearch : hotelDestination}
+                    placeholder="Tìm địa điểm hoặc khách sạn"
+                    autoComplete="off"
+                    aria-label="Chọn địa điểm"
+                    aria-expanded={destinationPickerOpen}
+                    aria-controls="desktop-destination-popover"
+                    onFocus={() => setDestinationPickerOpen(true)}
+                    onChange={(event) => {
+                      setDestinationSearch(event.target.value);
+                      setDestinationPickerOpen(true);
+                    }}
+                  />
+                </label>
+              ) : (
+                <button type="button" className="hotel-location-field" onClick={openDestinationPicker} aria-label="Chọn địa điểm">
+                  <span className={hotelDestination ? 'has-destination' : ''}>
+                    {hotelDestination || 'Tìm địa điểm hoặc khách sạn'}
+                  </span>
+                  <Search size={20} aria-hidden="true" />
+                </button>
+              )}
+              {isDesktop && destinationPickerOpen && (
+                <div className="desktop-destination-popover" id="desktop-destination-popover">
+                  <DestinationOptions
+                    filteredDestinationGroups={filteredDestinationGroups}
+                    matchingHotels={matchingHotels}
+                    normalizedDestinationSearch={normalizedDestinationSearch}
+                    onSelectDestination={handleDestinationPick}
+                    desktop
+                  />
+                </div>
+              )}
+            </div>
 
             <section className="hotel-detail-card hotel-date-card" aria-label="Ngày lưu trú">
               <CalendarDays className="hotel-detail-icon" size={21} aria-hidden="true" />
@@ -1418,7 +1705,7 @@ export default function App() {
         </main>
       )}
 
-      {destinationPickerOpen && ['hotel', 'explore'].includes(activeTab) && (
+      {destinationPickerOpen && !isDesktop && ['hotel', 'explore'].includes(activeTab) && (
         <AccessibleDialog
           as="section"
           className="destination-picker-overlay"
@@ -1443,61 +1730,34 @@ export default function App() {
               aria-label="Tìm địa điểm, khu vực hoặc khách sạn"
             />
           </label>
-          <div className="destination-picker-list">
-            <p className="destination-picker-kicker">
-              {normalizedDestinationSearch ? 'ĐỊA ĐIỂM VÀ KHU VỰC' : 'ĐỊA ĐIỂM NỔI TIẾNG'}
-            </p>
-            {filteredDestinationGroups.map((destination) => (
-              <section className="destination-picker-group" key={destination.id}>
-                <button type="button" className="destination-city-option" onClick={() => selectDestination({ label: destination.name, city: destination.name, citySlug: destination.slug })}>
-                  <MapPin size={17} aria-hidden="true" />
-                  <span>{destination.name}</span>
-                  <ArrowRight size={16} aria-hidden="true" />
-                </button>
-                {destination.locations.length > 0 && (
-                  <div className="destination-area-options">
-                    {destination.locations.map((area) => (
-                      <button type="button" key={area.id} onClick={() => selectDestination({
-                        label: `${area.name}, ${destination.name}`,
-                        city: destination.name,
-                        citySlug: destination.slug,
-                        locationSlug: area.slug,
-                      })}>
-                        {area.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </section>
-            ))}
-
-            {matchingHotels.length > 0 && (
-              <section className="destination-hotel-suggestions">
-                <p className="destination-picker-kicker">KHÁCH SẠN PHÙ HỢP</p>
-                {matchingHotels.map((hotel) => (
-                  <button type="button" className="destination-hotel-option" key={hotel.id} onClick={() => selectDestination({ label: hotel.name, city: hotel.city, hotelId: hotel.id })}>
-                    <span className="destination-hotel-icon">⌂</span>
-                    <span><strong>{hotel.name}</strong><small>{hotel.city}{hotel.address ? ` · ${hotel.address}` : ''}</small></span>
-                    <ArrowRight size={16} aria-hidden="true" />
-                  </button>
-                ))}
-              </section>
-            )}
-            {normalizedDestinationSearch && filteredDestinationGroups.length === 0 && matchingHotels.length === 0 && (
-              <p className="destination-no-results">Không tìm thấy địa điểm hoặc khách sạn phù hợp.</p>
-            )}
-          </div>
+          <DestinationOptions
+            filteredDestinationGroups={filteredDestinationGroups}
+            matchingHotels={matchingHotels}
+            normalizedDestinationSearch={normalizedDestinationSearch}
+            onSelectDestination={selectDestination}
+          />
         </AccessibleDialog>
       )}
 
       {activeTab === 'hotel-results' && (
         <main className="hotel-results-screen">
           <header className="hotel-search-header hotel-results-header">
-            <button type="button" className="hotel-search-back" onClick={() => setActiveTab('hotel')} aria-label="Sửa tìm kiếm">
+            <button
+              type="button"
+              className="hotel-search-back"
+              onClick={() => setActiveTab(isDesktop ? 'explore' : 'hotel')}
+              aria-label={isDesktop ? 'Quay lại trang chủ' : 'Sửa tìm kiếm'}
+            >
               <ArrowLeft size={21} />
             </button>
             <h1>Kết quả khách sạn</h1>
-            <button type="button" className="hotel-results-edit" onClick={() => setActiveTab('hotel')}>Sửa</button>
+            <button
+              type="button"
+              className="hotel-results-edit"
+              onClick={() => setActiveTab(isDesktop ? 'explore' : 'hotel')}
+            >
+              Sửa
+            </button>
           </header>
           <div className="hotel-search-summary-grid">
             <div><span>Điểm đến</span><strong>{hotelDestination || selectedDestinationCity}</strong></div>
@@ -1641,19 +1901,35 @@ export default function App() {
 
       {/* TAB 2: ĐƠN HÀNG (ORDERS) */}
       {activeTab === 'orders' && (
-        user ? (
-          <OrdersTab
-            user={user}
-            localBookings={myBookings}
-            initialHotelBookingId={upcomingHotelBookingId}
-          />
-        ) : (
-          <AuthRequiredScreen
-            title="Đăng nhập để xem đơn hàng"
-            description="Đăng nhập để theo dõi đặt phòng, tour và các dịch vụ của bạn."
-            onLoginRequest={requestLogin}
-          />
-        )
+        <main className="page-orders">
+          <div className="orders-page-container">
+            {user ? (
+              <OrdersTab
+                user={user}
+                localOrders={myBookings}
+                initialHotelBookingId={upcomingHotelBookingId}
+                isDesktop={isDesktop}
+                onExplore={() => {
+                  setActiveTab('explore');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            ) : (
+              <>
+                <h1 className="orders-page-title">Đơn hàng của tôi</h1>
+                <AuthRequiredScreen
+                  title="Đăng nhập để xem đơn hàng"
+                  description="Đăng nhập để theo dõi đặt phòng, tour và các dịch vụ của bạn."
+                  onLoginRequest={requestLogin}
+                />
+                <section className="guest-orders-help">
+                  <h2>Đặt phòng với tư cách khách?</h2>
+                  <p>Mở liên kết theo dõi trong email xác nhận để xem hoặc quản lý đơn hàng của bạn.</p>
+                </section>
+              </>
+            )}
+          </div>
+        </main>
       )}
 
       {/* TAB 4: TÀI KHOẢN (ACCOUNT) */}
@@ -1687,6 +1963,11 @@ export default function App() {
           onClose={() => setShowBookingModal(null)}
           onChangeDates={() => {
             setShowBookingModal(null);
+            if (isDesktop) {
+              setActiveTab('explore');
+              setTimeout(() => document.getElementById('home-checkin-date')?.focus(), 0);
+              return;
+            }
             setTimeout(() => document.getElementById('booking-checkin-date')?.focus(), 0);
           }}
           onViewSimilarRooms={() => {
@@ -1787,6 +2068,72 @@ export default function App() {
           compact={activeTab === 'orders'}
         />
       )}
+
+      <footer className="desktop-footer">
+        <div className="desktop-footer-inner">
+          <div className="desktop-footer-about">
+            <strong className="desktop-footer-brand">LuxHome</strong>
+            <p>
+              Hệ thống đặt phòng khách sạn, tour tham quan và thuê xe du lịch đồng bộ,
+              minh bạch chi phí cho mọi hành trình của bạn.
+            </p>
+            <ul className="desktop-footer-meta">
+              <li>
+                <MapPin size={14} aria-hidden="true" />
+                <span>Tầng 12, LuxHome Tower, 128 Nguyễn Huệ, Q.1, TP.HCM</span>
+              </li>
+              <li>
+                <Mail size={14} aria-hidden="true" />
+                <a href="mailto:support@luxhome.vn">support@luxhome.vn</a>
+              </li>
+              <li>
+                <Clock size={14} aria-hidden="true" />
+                <span>Hỗ trợ trực tuyến &amp; lễ tân 24/7</span>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <strong>Hỗ trợ khách hàng</strong>
+            <a href="tel:1800588879">
+              <Phone size={13} aria-hidden="true" /> Hotline 1800-588-879 (Miễn phí)
+            </a>
+            <button type="button" onClick={() => setConciergeOpen(true)}>
+              <Headphones size={13} aria-hidden="true" /> Trò chuyện với LuxBot AI
+            </button>
+            <span className="desktop-footer-text">Chính sách hoàn hủy linh hoạt</span>
+            <span className="desktop-footer-text">Bảo mật thông tin khách hàng</span>
+            <span className="desktop-footer-text">Hướng dẫn nhận phòng trực tuyến</span>
+          </div>
+
+          <div>
+            <strong>Khám phá &amp; Liên kết</strong>
+            <button type="button" onClick={() => selectNavTab('home')}>Trang chủ</button>
+            <button type="button" onClick={() => { setActiveTab('tour'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Tour du lịch</button>
+            <button type="button" onClick={() => { setActiveTab('car'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Thuê xe riêng</button>
+            <button type="button" onClick={() => selectNavTab('orders')}>Đơn hàng của tôi</button>
+            <button type="button" onClick={() => selectNavTab('account')}>Tài khoản thành viên</button>
+          </div>
+
+          <div>
+            <strong>Điểm đến &amp; Thanh toán</strong>
+            <span className="desktop-footer-text">Hà Nội · Đà Nẵng · Nha Trang</span>
+            <span className="desktop-footer-text">Phú Quốc · Đà Lạt · TP.HCM</span>
+            <strong className="desktop-footer-subheading">Thanh toán hỗ trợ</strong>
+            <div className="desktop-footer-badges" aria-label="Phương thức thanh toán hỗ trợ">
+              <span>VietQR</span>
+              <span>MoMo</span>
+              <span>ZaloPay</span>
+              <span>Visa/Master</span>
+            </div>
+          </div>
+
+          <div className="desktop-footer-bottom">
+            <small>© {new Date().getFullYear()} LuxHome Hotel &amp; Travel System. Bảo lưu mọi quyền.</small>
+            <small>ĐKKD số 0316892410 · Sở KH&amp;ĐT TP.HCM · Phiên bản khách hàng</small>
+          </div>
+        </div>
+      </footer>
 
       {!user && authModalOpen && (
         <AccessibleDialog

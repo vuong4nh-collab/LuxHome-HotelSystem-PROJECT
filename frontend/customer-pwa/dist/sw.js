@@ -1,4 +1,4 @@
-const CACHE_NAME = 'luxstay-pwa-v8';
+const CACHE_NAME = 'luxstay-pwa-v12';
 const CACHE_PREFIX = 'luxstay-pwa-';
 const APP_SHELL_URLS = [
   '/',
@@ -13,6 +13,7 @@ const APP_SHELL_URLS = [
   '/icons/favicon-32.png',
   '/icons/favicon-48.png',
   '/icons/apple-touch-icon.png',
+  '/images/hero-travel.jpg',
 ];
 
 self.addEventListener('install', (event) => {
