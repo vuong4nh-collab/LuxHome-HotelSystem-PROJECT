@@ -3,6 +3,7 @@
   "short_name": "LuxHome",
   "id": "/",
   "scope": "/",
+  "description": "Đặt phòng khách sạn và trải nghiệm dịch vụ lưu trú LuxHome",
   "icons": [
     {
       "src": "/icons/apple-touch-icon.png",
@@ -33,5 +34,5 @@
   "display": "standalone",
   "theme_color": "#6D28D9",
   "background_color": "#EDE9FE",
-  "orientation": "portrait"
+  "orientation": "any"
 }
