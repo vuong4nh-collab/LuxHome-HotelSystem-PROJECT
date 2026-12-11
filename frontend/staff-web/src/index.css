@@ -101,6 +101,136 @@ button {
   background-color: var(--body-bg);
 }
 
+.admin-dashboard {
+  display: grid;
+  gap: 20px;
+}
+
+.admin-dashboard-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.admin-dashboard-metric {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-dashboard-metric-icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+}
+
+.admin-dashboard-metric-label,
+.admin-dashboard-metric-detail,
+.admin-dashboard-chart header p {
+  color: var(--text-muted);
+}
+
+.admin-dashboard-metric-value {
+  font-size: 24px;
+  color: var(--text-color);
+}
+
+.admin-dashboard-chart,
+.admin-dashboard-rooms {
+  padding: 20px;
+}
+
+.admin-dashboard-chart h3,
+.admin-dashboard-rooms h3 {
+  margin-bottom: 4px;
+}
+
+.admin-dashboard-bars {
+  min-height: 260px;
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.admin-dashboard-bar-column {
+  height: 240px;
+  display: grid;
+  grid-template-rows: 28px 1fr 24px;
+  gap: 6px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.admin-dashboard-bar-column strong,
+.admin-dashboard-bar-column span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-dashboard-bar-track {
+  height: 100%;
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  background: #f3f4f7;
+  border-radius: 8px 8px 0 0;
+}
+
+.admin-dashboard-bar {
+  width: min(52px, 70%);
+  min-height: 4px;
+  background: var(--primary);
+  border-radius: 7px 7px 0 0;
+}
+
+.admin-dashboard-empty {
+  padding: 48px 12px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.admin-dashboard-room-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.admin-dashboard-room-stats div {
+  padding: 14px;
+  display: flex;
+  justify-content: space-between;
+  background: #f3f4f7;
+  border-radius: 8px;
+}
+
+@media (max-width: 900px) {
+  .admin-dashboard-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .admin-dashboard-metrics,
+  .admin-dashboard-room-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-dashboard-bars {
+    gap: 5px;
+    overflow-x: auto;
+  }
+
+  .admin-dashboard-bar-column {
+    min-width: 74px;
+    font-size: 10px;
+  }
+}
+
 /* ================================================================
    APP SIDEBAR
    ================================================================ */

@@ -1,5 +1,6 @@
 import {
   Briefcase,
+  ChartNoAxesCombined,
   CalendarCheck,
   Compass,
   Hotel,
@@ -71,6 +72,13 @@ export const navItems = [
   {
     type: 'title',
     name: 'QUẢN TRỊ',
+    adminOnly: true,
+  },
+  {
+    type: 'item',
+    name: 'Dashboard thống kê',
+    id: 'dashboard',
+    icon: ChartNoAxesCombined,
     adminOnly: true,
   },
   {
