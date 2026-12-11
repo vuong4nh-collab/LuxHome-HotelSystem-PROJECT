@@ -12,6 +12,7 @@ import HotelInvoices from '../views/hotel/HotelInvoices';
 import PartnerServiceRequests from '../views/hotel/PartnerServiceRequests';
 import PartnerManagement from '../views/hotel/PartnerManagement';
 import AdminManagement from '../views/admin/AdminManagement';
+import AdminDashboard from '../views/admin/AdminDashboard';
 
 export default function DefaultLayout({
   user,
@@ -72,6 +73,14 @@ export default function DefaultLayout({
 
   const renderContent = () => {
     switch (activeNav) {
+      case 'dashboard':
+        return user?.role === 'Admin' ? (
+          <AdminDashboard />
+        ) : (
+          <div className="alert alert-danger" role="alert">
+            Chỉ quản trị viên (Admin) mới có quyền xem thống kê toàn hệ thống.
+          </div>
+        );
       case 'rooms':
         return <HotelRooms onUpdateRoomStatus={onUpdateRoomStatus} />;
       case 'bookings':
