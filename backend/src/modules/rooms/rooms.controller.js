@@ -1,29 +1,155 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const { Op } = require('sequelize');
-const { sequelize, Room, RoomType, Booking, HotelBranch } = require('../../models');
+const { sequelize, Room, RoomType, Booking, HotelBranch, Hotel, City } = require('../../models');
 const { createError } = require('../../middlewares/errorHandler');
 const { parseVndPrice } = require('../../utils/price');
 const { writeAuditLog } = require('../../services/auditLog.service');
 
+const ROOM_ALLOWED_FIELDS = [
+  'room_type_id',
+  'hotel_branch_id',
+  'room_number',
+  'floor',
+  'status',
+  'description',
+  'image_url',
+  'is_active',
+  'notes',
+];
+
+const ROOM_UPLOAD_DIR = path.resolve(__dirname, '../../../uploads/rooms');
+const MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+
+const normalizeRoomImageUrl = (value) => {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') {
+    throw createError('Đường dẫn ảnh thumbnail không hợp lệ', 400);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 255) {
+    throw createError('Đường dẫn ảnh thumbnail không được vượt quá 255 ký tự', 400);
+  }
+  if (trimmed.startsWith('/uploads/')) {
+    if (trimmed.includes('..') || trimmed.includes('\\')) {
+      throw createError('Đường dẫn ảnh thumbnail không hợp lệ', 400);
+    }
+    return trimmed;
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw createError('URL ảnh thumbnail không hợp lệ (chỉ chấp nhận http://, https:// hoặc ảnh tải lên)', 400);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw createError('URL ảnh thumbnail chỉ chấp nhận giao thức http:// hoặc https://', 400);
+  }
+  return trimmed;
+};
+
+const matchesImageSignature = (buffer, ext) => {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return false;
+  if (ext === 'jpg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (ext === 'png') {
+    return (
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
+      buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a
+    );
+  }
+  if (ext === 'webp') {
+    return (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+};
+
+const pickAllowedRoomFields = (body) => {
+  const roomData = {};
+  ROOM_ALLOWED_FIELDS.forEach((field) => {
+    if (body[field] !== undefined) {
+      roomData[field] = field === 'image_url' ? normalizeRoomImageUrl(body[field]) : body[field];
+    }
+  });
+  return roomData;
+};
+
+const buildRoomInclude = (typeWhere) => [
+  { model: RoomType, as: 'roomType', ...(typeWhere ? { where: typeWhere } : {}) },
+  {
+    model: HotelBranch,
+    as: 'branch',
+    attributes: ['id', 'hotel_id', 'name', 'code', 'city', 'region', 'address'],
+    include: [
+      {
+        model: Hotel,
+        as: 'hotel',
+        attributes: ['id', 'name', 'city', 'city_id', 'address'],
+        include: [
+          { model: City, as: 'cityDetails', attributes: ['id', 'name', 'slug'] },
+        ],
+      },
+    ],
+  },
+];
+
 // GET /api/rooms
 const getAllRooms = async (req, res, next) => {
   try {
-    const { status, floor, type, hotel_branch_id, hotel_id, city } = req.query;
+    const { status, floor, type, hotel_branch_id, hotel_id, city_id, city } = req.query;
     const where = { is_active: true };
     if (status) where.status = status;
-    if (floor) where.floor = parseInt(floor);
-    if (hotel_branch_id) where.hotel_branch_id = parseInt(hotel_branch_id);
-    if (hotel_id) {
+    if (floor) where.floor = parseInt(floor, 10);
+    if (hotel_branch_id) where.hotel_branch_id = parseInt(hotel_branch_id, 10);
+
+    if (hotel_id || city_id || city) {
+      const branchWhere = {};
+      if (hotel_id) branchWhere.hotel_id = parseInt(hotel_id, 10);
+      if (city_id) {
+        const hotelsInCity = await Hotel.findAll({
+          where: { city_id: parseInt(city_id, 10) },
+          attributes: ['id'],
+        });
+        const hotelIds = hotelsInCity.map((h) => h.id);
+        branchWhere.hotel_id = hotel_id
+          ? (hotelIds.includes(parseInt(hotel_id, 10)) ? parseInt(hotel_id, 10) : -1)
+          : { [Op.in]: hotelIds.length ? hotelIds : [-1] };
+      } else if (city) {
+        branchWhere.city = city;
+      }
       const branches = await HotelBranch.findAll({
-        where: { hotel_id: parseInt(hotel_id, 10) },
+        where: branchWhere,
         attributes: ['id'],
       });
-      where.hotel_branch_id = where.hotel_branch_id || { [Op.in]: branches.map((branch) => branch.id) };
+      const branchIds = branches.map((b) => b.id);
+      if (where.hotel_branch_id) {
+        if (!branchIds.includes(where.hotel_branch_id)) {
+          return res.json({ success: true, data: [] });
+        }
+      } else {
+        where.hotel_branch_id = { [Op.in]: branchIds.length ? branchIds : [-1] };
+      }
     }
 
-    const include = [{ model: RoomType, as: 'roomType' }];
-    if (type) include[0].where = { name: type };
-
-    const rooms = await Room.findAll({ where, include, order: [['room_number', 'ASC']] });
+    const typeWhere = type ? { name: type } : undefined;
+    const rooms = await Room.findAll({
+      where,
+      include: buildRoomInclude(typeWhere),
+      order: [['hotel_branch_id', 'ASC'], ['floor', 'ASC'], ['room_number', 'ASC']],
+    });
     res.json({ success: true, data: rooms });
   } catch (err) { next(err); }
 };
@@ -76,7 +202,7 @@ const getAvailableRooms = async (req, res, next) => {
 const getRoomById = async (req, res, next) => {
   try {
     const room = await Room.findByPk(req.params.id, {
-      include: [{ model: RoomType, as: 'roomType' }],
+      include: buildRoomInclude(),
     });
     if (!room) throw createError('Room not found', 404);
     res.json({ success: true, data: room });
@@ -90,24 +216,10 @@ const createRoom = async (req, res, next) => {
       throw createError('Room data must be an object', 400);
     }
 
-    const allowedFields = [
-      'room_type_id',
-      'hotel_branch_id',
-      'room_number',
-      'floor',
-      'status',
-      'description',
-      'image_url',
-      'is_active',
-      'notes',
-    ];
-    const roomData = {};
-    allowedFields.forEach((field) => {
-      if (req.body[field] !== undefined) roomData[field] = req.body[field];
-    });
+    const roomData = pickAllowedRoomFields(req.body);
 
     const room = await Room.create(roomData);
-    const fullRoom = await Room.findByPk(room.id, { include: [{ model: RoomType, as: 'roomType' }] });
+    const fullRoom = await Room.findByPk(room.id, { include: buildRoomInclude() });
     res.status(201).json({ success: true, message: 'Room created', data: fullRoom });
   } catch (err) { next(err); }
 };
@@ -115,11 +227,50 @@ const createRoom = async (req, res, next) => {
 // PUT /api/rooms/:id
 const updateRoom = async (req, res, next) => {
   try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      throw createError('Room data must be an object', 400);
+    }
     const room = await Room.findByPk(req.params.id);
     if (!room) throw createError('Room not found', 404);
-    await room.update(req.body);
-    const updated = await Room.findByPk(room.id, { include: [{ model: RoomType, as: 'roomType' }] });
+    const roomData = pickAllowedRoomFields(req.body);
+    await room.update(roomData);
+    const updated = await Room.findByPk(room.id, { include: buildRoomInclude() });
     res.json({ success: true, message: 'Room updated', data: updated });
+  } catch (err) { next(err); }
+};
+
+// POST /api/rooms/thumbnail
+const uploadRoomThumbnail = async (req, res, next) => {
+  try {
+    const dataUrl = req.body?.image_data;
+    if (typeof dataUrl !== 'string') {
+      throw createError('Vui lòng chọn tệp ảnh hợp lệ (JPG, PNG, WEBP)', 400);
+    }
+    const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+    if (!match) {
+      throw createError('Định dạng ảnh không được hỗ trợ. Chỉ chấp nhận JPG, PNG hoặc WEBP.', 400);
+    }
+    const mime = match[1].toLowerCase();
+    const ext = ALLOWED_IMAGE_MIME[mime];
+    const base64Body = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (!buffer.length || buffer.length > MAX_THUMBNAIL_BYTES) {
+      throw createError('Kích thước ảnh phải lớn hơn 0 và không vượt quá 5 MB.', 400);
+    }
+    if (!matchesImageSignature(buffer, ext)) {
+      throw createError('Nội dung tệp ảnh không hợp lệ.', 400);
+    }
+
+    fs.mkdirSync(ROOM_UPLOAD_DIR, { recursive: true });
+    const filename = `${crypto.randomUUID()}.${ext}`;
+    const fullPath = path.join(ROOM_UPLOAD_DIR, filename);
+    fs.writeFileSync(fullPath, buffer);
+
+    res.status(201).json({
+      success: true,
+      message: 'Đã tải lên ảnh thumbnail',
+      data: { image_url: `/uploads/rooms/${filename}` },
+    });
   } catch (err) { next(err); }
 };
 
@@ -232,6 +383,7 @@ module.exports = {
   getRoomById,
   createRoom,
   updateRoom,
+  uploadRoomThumbnail,
   updateRoomStatus,
   deleteRoom,
   getRoomTypes,

@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const net = require('net');
+const path = require('path');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -99,7 +100,11 @@ io.on('connection', (socket) => {
 });
 
 // ── Middlewares ───────────────────────────────────────────────
-app.use(helmet({ crossOriginEmbedderPolicy: false }));
+app.use(helmet({
+  crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
+app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 app.use(cors({
   origin: allowedOrigins,
   credentials: true,

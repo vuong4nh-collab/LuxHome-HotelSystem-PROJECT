@@ -8,6 +8,7 @@ export default defineConfig({
     port: 3001,
     proxy: {
       '/api': { target: 'http://backend:5000', changeOrigin: true },
+      '/uploads': { target: 'http://backend:5000', changeOrigin: true },
       '/socket.io': { target: 'http://backend:5000', ws: true, changeOrigin: true },
     },
   },

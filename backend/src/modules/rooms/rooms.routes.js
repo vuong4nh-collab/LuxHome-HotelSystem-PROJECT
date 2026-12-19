@@ -14,6 +14,7 @@ router.use(authenticate);
 router.post('/types', authorize('Admin'), ctrl.createRoomType);
 router.patch('/types/:id/price', authorize('Admin'), ctrl.updateRoomTypePrice);
 router.post('/', authorize('Admin'), ctrl.createRoom);
+router.post('/thumbnail', authorize('Admin'), ctrl.uploadRoomThumbnail);
 router.put('/:id', authorize('Admin'), ctrl.updateRoom);
 router.patch('/:id/status', authorize('Admin','Receptionist'), ctrl.updateRoomStatus);
 router.delete('/:id', authorize('Admin'), ctrl.deleteRoom);
