@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Home, ClipboardList, KeyRound, UserRound, LogOut, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw, Hotel, Map, CarFront, Sparkles, ShieldCheck, Headphones, BadgePercent, Mail, Phone, Clock } from 'lucide-react';
+import { Home, ClipboardList, KeyRound, UserRound, LogOut, CalendarDays, MapPin, Search, ArrowRight, ArrowLeft, Users, Minus, Plus, Tag, ShoppingBag, AlertCircle, RefreshCw, Hotel, Map, CarFront, Sparkles, ShieldCheck, Headphones, BadgePercent, Mail, Phone, Clock, Wifi, Tv, Wind, Coffee, Waves, Dumbbell, Bath, Eye, Utensils, Car, BedDouble, CheckCircle2, ExternalLink } from 'lucide-react';
 import api from './api';
 import ConciergeChat from './components/ConciergeChat.jsx';
 import BookingFlow from './components/BookingFlow.jsx';
@@ -185,6 +185,52 @@ function DestinationOptions({
   );
 }
 
+const getAmenityIcon = (label) => {
+  const key = normalizePlace(label);
+  if (/wifi|wi-fi|internet/.test(key)) return Wifi;
+  if (/tv|tivi|television/.test(key)) return Tv;
+  if (/dieu hoa|aircon|air condition|ac\b/.test(key)) return Wind;
+  if (/an sang|breakfast|buffet|nha hang|restaurant|kitchen|bep/.test(key)) return Utensils;
+  if (/minibar|coffee|ca phe|tra/.test(key)) return Coffee;
+  if (/pool|ho boi|beach|bien/.test(key)) return Waves;
+  if (/gym|fitness|the duc/.test(key)) return Dumbbell;
+  if (/bathtub|bon tam|jacuzzi|hotwater|nuoc nong/.test(key)) return Bath;
+  if (/view|huong|garden|vuon|river|song|ocean/.test(key)) return Eye;
+  if (/xe|parking|car|san bay|airport/.test(key)) return Car;
+  if (/living|phong khach|bed|giuong/.test(key)) return BedDouble;
+  return CheckCircle2;
+};
+
+const formatAmenityLabel = (raw) => {
+  const map = {
+    WiFi: 'Wi-Fi miễn phí',
+    'Wi-Fi': 'Wi-Fi miễn phí',
+    TV: 'TV',
+    SmartTV: 'Smart TV',
+    AirCon: 'Điều hòa',
+    HotWater: 'Nước nóng',
+    Minibar: 'Minibar',
+    Bathtub: 'Bồn tắm',
+    Jacuzzi: 'Jacuzzi',
+    CityView: 'View thành phố',
+    PanoramaView: 'View toàn cảnh',
+    LivingRoom: 'Phòng khách riêng',
+    KitchenBar: 'Quầy bếp mini',
+    Kitchen: 'Bếp riêng',
+    PrivateGym: 'Phòng gym riêng',
+    Butler: 'Quản gia riêng',
+    Breakfast: 'Bữa sáng',
+    Pool: 'Hồ bơi',
+    Gym: 'Phòng gym',
+    'Old Quarter View': 'View phố cổ',
+    'Ocean View': 'View biển',
+    'River View': 'View sông',
+    'Private Garden': 'Sân vườn riêng',
+    'Private Beach': 'Bãi biển riêng',
+  };
+  return map[String(raw || '').trim()] || String(raw || '').trim();
+};
+
 const mapAvailableRoom = (room) => {
   const roomType = room.roomType || {};
   let amenities = [];
@@ -204,6 +250,9 @@ const mapAvailableRoom = (room) => {
     price: Number(roomType.base_price || room.price || 0),
     image: room.image_url || roomType.image_url || 'https://images.unsplash.com/photo-1566665797739-1674de7a421a?auto=format&fit=crop&w=1000&q=85',
     amenities: amenities.length ? amenities.slice(0, 4) : ['Wi-Fi', 'View', 'Air Conditioning'],
+    allAmenities: amenities,
+    maxGuests: Number(roomType.max_guests || 0),
+    roomTypeDescription: roomType.description || room.description || '',
     rating: 4.8,
     roomNumber: room.room_number,
     floor: room.floor,
@@ -610,6 +659,8 @@ export default function App() {
             heroImage: hotel.image_url || availableRooms[0]?.image || 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1000&q=80',
             displayAddress: hotel.address || branches[0]?.address || hotel.city,
             reviewCount: Number(hotel.review_count || hotel.rating_count || 0),
+            latitude: branches[0]?.latitude,
+            longitude: branches[0]?.longitude,
           };
         }).filter((hotel) => hotel.rooms.length > 0)
           .sort((a, b) => Number(b.average_rating || b.star_rating || 0) - Number(a.average_rating || a.star_rating || 0))
@@ -1862,42 +1913,164 @@ export default function App() {
         </main>
       )}
 
-      {activeTab === 'hotel-detail' && selectedHotel && (
-        <main className="hotel-detail-screen">
-          <header className="hotel-search-header hotel-results-header">
-            <button type="button" className="hotel-search-back" onClick={() => setActiveTab('hotel-results')} aria-label="Quay lại kết quả">
-              <ArrowLeft size={21} />
-            </button>
-            <h1>Chi tiết khách sạn</h1>
-            <span className="hotel-search-header-spacer" />
-          </header>
-          <img className="hotel-detail-hero" src={selectedHotel.heroImage} alt={selectedHotel.name} />
-          <section className="hotel-detail-info">
-            <h2>{selectedHotel.name}</h2>
-            <p><MapPin size={15} /> {selectedHotel.displayAddress}</p>
-            <div className="hotel-result-rating"><span>{'★'.repeat(Math.max(0, Math.min(5, Number(selectedHotel.star_rating || 0))))}</span> {selectedHotel.star_rating || 0} sao <small>{selectedHotel.reviewCount ? `${selectedHotel.reviewCount} đánh giá` : 'Chưa có đánh giá'}</small></div>
-            {selectedHotel.description && <p className="hotel-detail-description">{selectedHotel.description}</p>}
-          </section>
-          <div className="hotel-detail-rooms-heading"><h2>Phòng còn trống</h2><span>{selectedHotel.rooms?.length || 0} phòng</span></div>
-          {selectedHotel.rooms?.length ? (
-            <div className="room-list hotel-detail-room-list">
-              {selectedHotel.rooms.map((room) => (
-                <article key={room.id} className="pwa-room-card">
-                  <div className="room-img-wrapper" style={{ backgroundImage: `url(${room.image})` }}><div className="room-badge">{room.category}</div></div>
-                  <div className="room-card-info">
-                    <h3>{room.name}</h3>
-                    <div className="room-amenities">{room.amenities.map((amenity, index) => <span key={index}>✓ {amenity}</span>)}</div>
-                    <div className="room-price-row">
-                      <div className="price-text">{formatCurrency(room.price)} <span>/đêm</span></div>
-                      <button type="button" className="btn-book" onClick={() => { setSelectedBranchId(String(room.hotel_branch_id)); setShowBookingModal(room); }}>Đặt phòng</button>
+      {activeTab === 'hotel-detail' && selectedHotel && (() => {
+        const hotelRooms = selectedHotel.rooms || [];
+        const uniqueAmenities = Array.from(new Set(
+          hotelRooms.flatMap((room) => (room.allAmenities?.length ? room.allAmenities : room.amenities || []))
+            .map(formatAmenityLabel)
+            .filter(Boolean)
+        ));
+        const lat = Number(selectedHotel.latitude ?? selectedHotel.branches?.[0]?.latitude);
+        const lng = Number(selectedHotel.longitude ?? selectedHotel.branches?.[0]?.longitude);
+        const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+        const starCount = Math.max(0, Math.min(5, Number(selectedHotel.star_rating || 0)));
+        const branchPhone = selectedHotel.phone || selectedHotel.branches?.[0]?.phone;
+        const branchEmail = selectedHotel.email || selectedHotel.branches?.[0]?.email;
+        const mapEmbedUrl = hasCoords
+          ? `https://www.openstreetmap.org/export/embed.html?bbox=${lng - 0.012}%2C${lat - 0.008}%2C${lng + 0.012}%2C${lat + 0.008}&layer=mapnik&marker=${lat}%2C${lng}`
+          : '';
+        const googleMapsUrl = hasCoords
+          ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`
+          : '';
+
+        return (
+          <div className="hotel-detail-screen">
+            <header className="hotel-search-header hotel-results-header">
+              <button type="button" className="hotel-search-back" onClick={() => setActiveTab('hotel-results')} aria-label="Quay lại kết quả">
+                <ArrowLeft size={21} />
+              </button>
+              <h1>Chi tiết khách sạn</h1>
+              <span className="hotel-search-header-spacer" />
+            </header>
+
+            <div className="detail-layout">
+              <main className="detail-main">
+                <img className="hotel-detail-hero" src={selectedHotel.heroImage} alt={selectedHotel.name} />
+
+                <section className="detail-card hotel-detail-info">
+                  <div className="detail-header-group">
+                    <h2>{selectedHotel.name}</h2>
+                    <div className="hotel-result-rating">
+                      <span>{'★'.repeat(starCount)}</span>
+                      <strong>{starCount} sao</strong>
+                      <small>{selectedHotel.reviewCount ? `· ${selectedHotel.reviewCount} đánh giá` : '· Chưa có đánh giá'}</small>
                     </div>
+                    <p className="detail-address">
+                      <MapPin size={15} aria-hidden="true" />
+                      <span>{selectedHotel.displayAddress}</span>
+                    </p>
                   </div>
-                </article>
-              ))}
+
+                  {selectedHotel.description && (
+                    <p className="hotel-detail-description">{selectedHotel.description}</p>
+                  )}
+
+                  {(branchPhone || branchEmail) && (
+                    <div className="detail-contact-row">
+                      {branchPhone && <span><Phone size={14} aria-hidden="true" /> {branchPhone}</span>}
+                      {branchEmail && <span><Mail size={14} aria-hidden="true" /> {branchEmail}</span>}
+                    </div>
+                  )}
+                </section>
+
+                {uniqueAmenities.length > 0 && (
+                  <section className="detail-card detail-section">
+                    <h3 className="detail-section-title">Tiện ích nổi bật</h3>
+                    <div className="detail-amenities-grid">
+                      {uniqueAmenities.map((amenity) => {
+                        const Icon = getAmenityIcon(amenity);
+                        return (
+                          <div key={amenity} className="detail-amenity-item">
+                            <span className="detail-amenity-icon" aria-hidden="true"><Icon size={16} /></span>
+                            <span>{amenity}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {hasCoords && (
+                  <section className="detail-card detail-section">
+                    <div className="detail-section-head">
+                      <h3 className="detail-section-title">Vị trí trên bản đồ</h3>
+                      <a
+                        className="detail-map-link"
+                        href={googleMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Mở Google Maps <ExternalLink size={13} aria-hidden="true" />
+                      </a>
+                    </div>
+                    <div className="detail-map-frame">
+                      <iframe
+                        title={`Bản đồ vị trí ${selectedHotel.name}`}
+                        src={mapEmbedUrl}
+                        loading="lazy"
+                        referrerPolicy="no-referrer-when-downgrade"
+                      />
+                    </div>
+                  </section>
+                )}
+              </main>
+
+              <aside className="detail-rooms" aria-label="Phòng còn trống">
+                <div className="hotel-detail-rooms-heading">
+                  <h3>Phòng còn trống</h3>
+                  <span className="detail-rooms-count">{hotelRooms.length} phòng</span>
+                </div>
+
+                {hotelRooms.length ? (
+                  <div className="room-list hotel-detail-room-list">
+                    {hotelRooms.map((room) => (
+                      <article key={room.id} className="pwa-room-card detail-room-card">
+                        <div className="room-img-wrapper" style={{ backgroundImage: `url(${room.image})` }}>
+                          <div className="room-badge">{room.category}</div>
+                        </div>
+                        <div className="room-card-info">
+                          <h3>{room.name}</h3>
+                          <div className="detail-room-meta">
+                            {room.maxGuests > 0 && (
+                              <span><Users size={13} aria-hidden="true" /> Tối đa {room.maxGuests} khách</span>
+                            )}
+                            {room.floor ? (
+                              <span><Hotel size={13} aria-hidden="true" /> Tầng {room.floor}</span>
+                            ) : null}
+                          </div>
+                          {room.roomTypeDescription && (
+                            <p className="detail-room-desc">{room.roomTypeDescription}</p>
+                          )}
+                          <div className="room-amenities">
+                            {(room.amenities || []).map((amenity, index) => (
+                              <span key={index}>✓ {formatAmenityLabel(amenity)}</span>
+                            ))}
+                          </div>
+                          <div className="room-price-row">
+                            <div className="price-text">{formatCurrency(room.price)} <span>/đêm</span></div>
+                            <button
+                              type="button"
+                              className="btn-book"
+                              onClick={() => {
+                                setSelectedBranchId(String(room.hotel_branch_id));
+                                setShowBookingModal(room);
+                              }}
+                            >
+                              Đặt phòng
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="rooms-empty">Không có phòng trống phù hợp trong thời gian này.</div>
+                )}
+              </aside>
             </div>
-          ) : <div className="rooms-empty">Không có phòng trống phù hợp trong thời gian này.</div>}
-        </main>
-      )}
+          </div>
+        );
+      })()}
 
       {/* TAB 2: ĐƠN HÀNG (ORDERS) */}
       {activeTab === 'orders' && (
